@@ -5,6 +5,7 @@ import { ExamsModule } from "./exams/exams.module";
 import { HealthModule } from "./health/health.module";
 import { OrganizationsModule } from "./organizations/organizations.module";
 import { QuestionsModule } from "./questions/questions.module";
+import { TestsModule } from "./tests/tests.module";
 import { PrismaModule } from "./database/prisma.module";
 import { environmentSchema } from "./config/environment";
 
@@ -16,6 +17,7 @@ import { environmentSchema } from "./config/environment";
     OrganizationsModule,
     ExamsModule,
     QuestionsModule,
+    TestsModule,
     HealthModule,
   ],
 })
