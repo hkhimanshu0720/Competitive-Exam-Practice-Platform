@@ -33,8 +33,8 @@ export class InvitationsService {
       if (invitation.email.toLowerCase() !== user.email.toLowerCase()) throw new ForbiddenException("Sign in with the email address that received this invitation");
       const membership = await tx.membership.findUnique({ where: { userId_organizationId: { userId, organizationId: invitation.organizationId } } });
       if (membership) throw new ConflictException("You are already a member of this organization");
-      const updated = await tx.invitation.updateMany({ where: { id: invitation.id, status: "PENDING", expiresAt: { gt: new Date() } }, data: { status: "ACCEPTED", acceptedAt: new Date() } });
-      if (updated.count !== 1) throw new ConflictException("Invitation has already been used");
+      const claimed = await tx.invitation.updateMany({ where: { id: invitation.id, status: "PENDING", expiresAt: { gt: new Date() } }, data: { status: "ACCEPTED", acceptedAt: new Date() } });
+      if (claimed.count !== 1) throw new ConflictException("Invitation has already been used");
       await tx.membership.create({ data: { userId, organizationId: invitation.organizationId, role: invitation.role } });
       return { organizationId: invitation.organizationId, organizationName: invitation.organization.name, role: invitation.role };
     });
