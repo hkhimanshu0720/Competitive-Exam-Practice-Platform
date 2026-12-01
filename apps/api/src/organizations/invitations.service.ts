@@ -17,11 +17,10 @@ export class InvitationsService {
     }
     const pending = await this.prisma.invitation.findFirst({ where: { organizationId, email, status: "PENDING", expiresAt: { gt: new Date() } } });
     if (pending) throw new ConflictException("A pending invitation already exists for this email");
-
     const token = randomBytes(32).toString("base64url");
     const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
     await this.prisma.invitation.create({ data: { organizationId, invitedById, email, role, tokenHash: digest(token), expiresAt } });
-    // The raw token is returned only to support the initial development flow. Production must deliver it via email and never log it.
+    // Development-only token delivery. Replace with an email provider before production.
     return { email, role, expiresAt, invitationToken: token };
   }
 
@@ -30,17 +29,13 @@ export class InvitationsService {
     if (!user || user.status !== "ACTIVE") throw new ForbiddenException("An active account is required");
     return this.prisma.$transaction(async (tx) => {
       const invitation = await tx.invitation.findUnique({ where: { tokenHash: digest(token) }, include: { organization: true } });
-      if (!invitation || invitation.status !== "PENDING" || invitation.expiresAt <= new Date() || invitation.organization.status !== "ACTIVE") {
-        throw new NotFoundException("Invitation is invalid, expired, or no longer available");
-      }
+      if (!invitation || invitation.status !== "PENDING" || invitation.expiresAt <= new Date() || invitation.organization.status !== "ACTIVE") throw new NotFoundException("Invitation is invalid, expired, or no longer available");
       if (invitation.email.toLowerCase() !== user.email.toLowerCase()) throw new ForbiddenException("Sign in with the email address that received this invitation");
-      await tx.membership.upsert({
-        where: { userId_organizationId: { userId, organizationId: invitation.organizationId } },
-        create: { userId, organizationId: invitation.organizationId, role: invitation.role },
-        update: { role: invitation.role },
-      });
-      const updated = await tx.invitation.updateMany({ where: { id: invitation.id, status: "PENDING" }, data: { status: "ACCEPTED", acceptedAt: new Date() } });
+      const membership = await tx.membership.findUnique({ where: { userId_organizationId: { userId, organizationId: invitation.organizationId } } });
+      if (membership) throw new ConflictException("You are already a member of this organization");
+      const updated = await tx.invitation.updateMany({ where: { id: invitation.id, status: "PENDING", expiresAt: { gt: new Date() } }, data: { status: "ACCEPTED", acceptedAt: new Date() } });
       if (updated.count !== 1) throw new ConflictException("Invitation has already been used");
+      await tx.membership.create({ data: { userId, organizationId: invitation.organizationId, role: invitation.role } });
       return { organizationId: invitation.organizationId, organizationName: invitation.organization.name, role: invitation.role };
     });
   }
