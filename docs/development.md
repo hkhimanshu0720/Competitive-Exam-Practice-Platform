@@ -37,4 +37,6 @@ pnpm dev:web
 
 The web app runs at http://localhost:3000 and the API health endpoint is http://localhost:4000/api/v1/health.
 
+The API validates required environment variables at startup. Configure `.env` from `.env.example` before starting it.
+
 > Authentication, production secrets, migrations, and tenant enforcement must be configured before exposing the platform to real users.
