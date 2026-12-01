@@ -6,19 +6,14 @@ import { HealthModule } from "./health/health.module";
 import { OrganizationsModule } from "./organizations/organizations.module";
 import { QuestionsModule } from "./questions/questions.module";
 import { TestsModule } from "./tests/tests.module";
+import { AttemptsModule } from "./tests/attempts.module";
 import { PrismaModule } from "./database/prisma.module";
 import { environmentSchema } from "./config/environment";
 
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true, validationSchema: environmentSchema, validationOptions: { abortEarly: false, allowUnknown: true } }),
-    PrismaModule,
-    AuthModule,
-    OrganizationsModule,
-    ExamsModule,
-    QuestionsModule,
-    TestsModule,
-    HealthModule,
+    PrismaModule, AuthModule, OrganizationsModule, ExamsModule, QuestionsModule, TestsModule, AttemptsModule, HealthModule,
   ],
 })
 export class AppModule {}
