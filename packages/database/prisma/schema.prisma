@@ -186,3 +186,108 @@ model AuditLog {
   @@index([actorId, createdAt])
   @@index([resourceType, resourceId])
 }
+
+
+enum TestStatus { DRAFT PUBLISHED ARCHIVED }
+enum AttemptStatus { IN_PROGRESS SUBMITTED EXPIRED EVALUATED }
+
+model Test {
+  id             String       @id @default(cuid())
+  organizationId String?
+  createdById    String
+  title          String
+  description    String?
+  status         TestStatus   @default(DRAFT)
+  currentVersion Int          @default(0)
+  versions       TestVersion[]
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  @@index([organizationId, status])
+  @@index([createdById])
+}
+
+model TestVersion {
+  id             String       @id @default(cuid())
+  testId         String
+  version        Int
+  instructions   Json?
+  durationSecs   Int
+  totalMarks     Decimal      @db.Decimal(10, 2)
+  publishedAt    DateTime?
+  test           Test         @relation(fields: [testId], references: [id], onDelete: Cascade)
+  sections       TestSection[]
+  attempts       TestAttempt[]
+  createdAt      DateTime     @default(now())
+  @@unique([testId, version])
+  @@index([testId, publishedAt])
+}
+
+model TestSection {
+  id             String        @id @default(cuid())
+  testVersionId  String
+  title          String
+  position       Int
+  durationSecs   Int?
+  questions      TestQuestion[]
+  testVersion    TestVersion   @relation(fields: [testVersionId], references: [id], onDelete: Cascade)
+  @@unique([testVersionId, position])
+  @@index([testVersionId])
+}
+
+model TestQuestion {
+  id                String          @id @default(cuid())
+  sectionId         String
+  questionId        String
+  questionVersionId String
+  position          Int
+  marks             Decimal         @db.Decimal(8, 2)
+  negativeMarks     Decimal         @default(0) @db.Decimal(8, 2)
+  section           TestSection     @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+  @@unique([sectionId, position])
+  @@index([questionId, questionVersionId])
+}
+
+model TestAssignment {
+  id             String       @id @default(cuid())
+  testVersionId  String
+  organizationId String?
+  assignedById   String
+  startsAt       DateTime?
+  endsAt         DateTime?
+  maxAttempts    Int          @default(1)
+  attempts       TestAttempt[]
+  createdAt      DateTime     @default(now())
+  @@index([organizationId, startsAt, endsAt])
+  @@index([testVersionId])
+}
+
+model TestAttempt {
+  id              String        @id @default(cuid())
+  testVersionId   String
+  assignmentId    String?
+  userId          String
+  status          AttemptStatus @default(IN_PROGRESS)
+  startedAt       DateTime      @default(now())
+  expiresAt       DateTime
+  submittedAt     DateTime?
+  evaluatedAt     DateTime?
+  score           Decimal?      @db.Decimal(10, 2)
+  testVersion     TestVersion   @relation(fields: [testVersionId], references: [id])
+  assignment      TestAssignment? @relation(fields: [assignmentId], references: [id])
+  answers         AttemptAnswer[]
+  @@index([userId, status, startedAt])
+  @@index([assignmentId, userId])
+}
+
+model AttemptAnswer {
+  id              String       @id @default(cuid())
+  attemptId       String
+  testQuestionId  String
+  response        Json?
+  isCorrect       Boolean?
+  awardedMarks    Decimal?     @db.Decimal(8, 2)
+  savedAt         DateTime     @default(now())
+  attempt         TestAttempt  @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  @@unique([attemptId, testQuestionId])
+  @@index([attemptId, savedAt])
+}
