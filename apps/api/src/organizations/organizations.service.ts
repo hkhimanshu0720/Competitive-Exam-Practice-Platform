@@ -1,0 +1,27 @@
+import { Injectable } from "@nestjs/common";
+import { randomBytes } from "node:crypto";
+import { PrismaService } from "../database/prisma.service";
+
+@Injectable()
+export class OrganizationsService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async create(userId: string, name: string) {
+    const normalized = name.trim().replace(/\s+/g, " ");
+    const base = normalized.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48) || "organization";
+    const slug = base + "-" + randomBytes(4).toString("hex");
+    return this.prisma.$transaction(async (tx) => {
+      const organization = await tx.organization.create({ data: { name: normalized, slug } });
+      await tx.membership.create({ data: { userId, organizationId: organization.id, role: "INSTITUTE_ADMIN" } });
+      return { ...organization, role: "INSTITUTE_ADMIN" as const };
+    });
+  }
+
+  listForUser(userId: string) {
+    return this.prisma.membership.findMany({
+      where: { userId, organization: { status: "ACTIVE" } },
+      select: { role: true, createdAt: true, organization: { select: { id: true, name: true, slug: true, status: true } } },
+      orderBy: { createdAt: "asc" },
+    });
+  }
+}
