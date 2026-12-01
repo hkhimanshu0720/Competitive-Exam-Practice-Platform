@@ -1,0 +1,182 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserStatus {
+  ACTIVE
+  INVITED
+  SUSPENDED
+}
+
+enum OrganizationStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum MembershipRole {
+  STUDENT
+  FACULTY
+  INSTITUTE_ADMIN
+  PLATFORM_ADMIN
+}
+
+enum ExamCategory {
+  JEE_MAIN
+  JEE_ADVANCED
+  NEET
+  SSC
+  BANKING
+  RAILWAY
+  GATE
+  CUET
+  CAT
+  OTHER
+}
+
+enum QuestionType {
+  MCQ_SINGLE
+  MCQ_MULTIPLE
+  INTEGER
+  NUMERICAL
+}
+
+enum QuestionStatus {
+  DRAFT
+  IN_REVIEW
+  APPROVED
+  ARCHIVED
+}
+
+enum QuestionOwnerType {
+  PLATFORM
+  ORGANIZATION
+}
+
+model User {
+  id            String       @id @default(cuid())
+  email         String       @unique
+  passwordHash  String
+  firstName     String
+  lastName      String?
+  status        UserStatus   @default(ACTIVE)
+  memberships   Membership[]
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  @@index([status])
+}
+
+model Organization {
+  id          String             @id @default(cuid())
+  name        String
+  slug        String             @unique
+  status      OrganizationStatus @default(ACTIVE)
+  memberships Membership[]
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+
+  @@index([status])
+}
+
+model Membership {
+  id             String         @id @default(cuid())
+  userId         String
+  organizationId String
+  role           MembershipRole
+  user           User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization   Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdAt      DateTime       @default(now())
+
+  @@unique([userId, organizationId])
+  @@index([organizationId, role])
+}
+
+model Exam {
+  id          String       @id @default(cuid())
+  category    ExamCategory
+  name        String
+  slug        String       @unique
+  description String?
+  isActive    Boolean      @default(true)
+  subjects    Subject[]
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  @@index([category, isActive])
+}
+
+model Subject {
+  id        String    @id @default(cuid())
+  examId    String
+  name      String
+  slug      String
+  exam      Exam      @relation(fields: [examId], references: [id], onDelete: Cascade)
+  chapters  Chapter[]
+  createdAt DateTime  @default(now())
+
+  @@unique([examId, slug])
+  @@index([examId])
+}
+
+model Chapter {
+  id        String   @id @default(cuid())
+  subjectId String
+  name      String
+  slug      String
+  subject   Subject  @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  topics    Topic[]
+  createdAt DateTime @default(now())
+
+  @@unique([subjectId, slug])
+  @@index([subjectId])
+}
+
+model Topic {
+  id        String   @id @default(cuid())
+  chapterId String
+  name      String
+  slug      String
+  chapter   Chapter  @relation(fields: [chapterId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([chapterId, slug])
+  @@index([chapterId])
+}
+
+model Question {
+  id              String            @id @default(cuid())
+  ownerType       QuestionOwnerType
+  organizationId  String?
+  createdById     String
+  type            QuestionType
+  status          QuestionStatus    @default(DRAFT)
+  currentVersion  Int               @default(1)
+  versions        QuestionVersion[]
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  @@index([ownerType, organizationId, status])
+  @@index([createdById])
+}
+
+model QuestionVersion {
+  id             String       @id @default(cuid())
+  questionId     String
+  version        Int
+  stem           Json
+  options        Json?
+  answerKey      Json?
+  explanation    Json?
+  marks          Decimal      @default(1) @db.Decimal(8, 2)
+  negativeMarks  Decimal      @default(0) @db.Decimal(8, 2)
+  question       Question     @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  createdAt      DateTime     @default(now())
+
+  @@unique([questionId, version])
+  @@index([questionId])
+}
