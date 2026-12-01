@@ -8,7 +8,7 @@ export class OrganizationsService {
 
   async create(userId: string, name: string) {
     const normalized = name.trim().replace(/\s+/g, " ");
-    const base = normalized.toLowerCase().normalize("NFKD").replace(/[\\u0300-\\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48) || "organization";
+    const base = normalized.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48) || "organization";
     const slug = base + "-" + randomBytes(4).toString("hex");
     return this.prisma.$transaction(async (tx) => {
       const organization = await tx.organization.create({ data: { name: normalized, slug } });
