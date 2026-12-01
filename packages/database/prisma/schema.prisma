@@ -7,68 +7,43 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-enum UserStatus {
-  ACTIVE
-  INVITED
-  SUSPENDED
-}
-
-enum OrganizationStatus {
-  ACTIVE
-  SUSPENDED
-}
-
-enum MembershipRole {
-  STUDENT
-  FACULTY
-  INSTITUTE_ADMIN
-  PLATFORM_ADMIN
-}
-
-enum ExamCategory {
-  JEE_MAIN
-  JEE_ADVANCED
-  NEET
-  SSC
-  BANKING
-  RAILWAY
-  GATE
-  CUET
-  CAT
-  OTHER
-}
-
-enum QuestionType {
-  MCQ_SINGLE
-  MCQ_MULTIPLE
-  INTEGER
-  NUMERICAL
-}
-
-enum QuestionStatus {
-  DRAFT
-  IN_REVIEW
-  APPROVED
-  ARCHIVED
-}
-
-enum QuestionOwnerType {
-  PLATFORM
-  ORGANIZATION
-}
+enum UserStatus { ACTIVE INVITED SUSPENDED }
+enum OrganizationStatus { ACTIVE SUSPENDED }
+enum MembershipRole { STUDENT FACULTY INSTITUTE_ADMIN PLATFORM_ADMIN }
+enum ExamCategory { JEE_MAIN JEE_ADVANCED NEET SSC BANKING RAILWAY GATE CUET CAT OTHER }
+enum QuestionType { MCQ_SINGLE MCQ_MULTIPLE INTEGER NUMERICAL }
+enum QuestionStatus { DRAFT IN_REVIEW APPROVED ARCHIVED }
+enum QuestionOwnerType { PLATFORM ORGANIZATION }
+enum InvitationStatus { PENDING ACCEPTED EXPIRED REVOKED }
 
 model User {
-  id            String       @id @default(cuid())
-  email         String       @unique
-  passwordHash  String
-  firstName     String
-  lastName      String?
-  status        UserStatus   @default(ACTIVE)
-  memberships   Membership[]
-  createdAt     DateTime     @default(now())
-  updatedAt     DateTime     @updatedAt
-
+  id                String          @id @default(cuid())
+  email             String          @unique
+  passwordHash      String
+  firstName         String
+  lastName          String?
+  status            UserStatus      @default(ACTIVE)
+  memberships       Membership[]
+  sessions          AuthSession[]
+  sentInvitations   Invitation[]    @relation("InvitationSender")
+  createdQuestions  Question[]      @relation("QuestionCreator")
+  auditEvents       AuditLog[]      @relation("AuditActor")
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
   @@index([status])
+}
+
+model AuthSession {
+  id                String    @id @default(cuid())
+  userId            String
+  refreshTokenHash  String    @unique
+  expiresAt         DateTime
+  revokedAt         DateTime?
+  userAgent         String?
+  ipAddress         String?
+  user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt         DateTime  @default(now())
+  @@index([userId, expiresAt])
 }
 
 model Organization {
@@ -77,9 +52,11 @@ model Organization {
   slug        String             @unique
   status      OrganizationStatus @default(ACTIVE)
   memberships Membership[]
+  invitations Invitation[]
+  questions   Question[]
+  auditEvents AuditLog[]
   createdAt   DateTime           @default(now())
   updatedAt   DateTime           @updatedAt
-
   @@index([status])
 }
 
@@ -91,9 +68,25 @@ model Membership {
   user           User           @relation(fields: [userId], references: [id], onDelete: Cascade)
   organization   Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   createdAt      DateTime       @default(now())
-
   @@unique([userId, organizationId])
   @@index([organizationId, role])
+}
+
+model Invitation {
+  id                String           @id @default(cuid())
+  organizationId    String
+  email             String
+  role              MembershipRole
+  tokenHash         String           @unique
+  status            InvitationStatus @default(PENDING)
+  invitedById       String
+  expiresAt         DateTime
+  acceptedAt        DateTime?
+  organization      Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  invitedBy         User             @relation("InvitationSender", fields: [invitedById], references: [id])
+  createdAt         DateTime         @default(now())
+  @@index([organizationId, email, status])
+  @@index([expiresAt, status])
 }
 
 model Exam {
@@ -106,7 +99,6 @@ model Exam {
   subjects    Subject[]
   createdAt   DateTime     @default(now())
   updatedAt   DateTime     @updatedAt
-
   @@index([category, isActive])
 }
 
@@ -118,7 +110,6 @@ model Subject {
   exam      Exam      @relation(fields: [examId], references: [id], onDelete: Cascade)
   chapters  Chapter[]
   createdAt DateTime  @default(now())
-
   @@unique([examId, slug])
   @@index([examId])
 }
@@ -131,7 +122,6 @@ model Chapter {
   subject   Subject  @relation(fields: [subjectId], references: [id], onDelete: Cascade)
   topics    Topic[]
   createdAt DateTime @default(now())
-
   @@unique([subjectId, slug])
   @@index([subjectId])
 }
@@ -143,7 +133,6 @@ model Topic {
   slug      String
   chapter   Chapter  @relation(fields: [chapterId], references: [id], onDelete: Cascade)
   createdAt DateTime @default(now())
-
   @@unique([chapterId, slug])
   @@index([chapterId])
 }
@@ -156,10 +145,11 @@ model Question {
   type            QuestionType
   status          QuestionStatus    @default(DRAFT)
   currentVersion  Int               @default(1)
+  organization    Organization?     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdBy       User              @relation("QuestionCreator", fields: [createdById], references: [id])
   versions        QuestionVersion[]
   createdAt       DateTime          @default(now())
   updatedAt       DateTime          @updatedAt
-
   @@index([ownerType, organizationId, status])
   @@index([createdById])
 }
@@ -176,7 +166,23 @@ model QuestionVersion {
   negativeMarks  Decimal      @default(0) @db.Decimal(8, 2)
   question       Question     @relation(fields: [questionId], references: [id], onDelete: Cascade)
   createdAt      DateTime     @default(now())
-
   @@unique([questionId, version])
   @@index([questionId])
+}
+
+model AuditLog {
+  id              String        @id @default(cuid())
+  organizationId  String?
+  actorId         String?
+  action          String
+  resourceType    String
+  resourceId      String?
+  metadata        Json?
+  ipAddress       String?
+  organization    Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  actor           User?         @relation("AuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+  createdAt       DateTime      @default(now())
+  @@index([organizationId, createdAt])
+  @@index([actorId, createdAt])
+  @@index([resourceType, resourceId])
 }
