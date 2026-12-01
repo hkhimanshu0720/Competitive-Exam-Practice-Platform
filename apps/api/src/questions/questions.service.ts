@@ -22,7 +22,7 @@ export class QuestionsService {
     return this.prisma.question.findMany({
       where: { organizationId, ownerType: "ORGANIZATION", status: { not: "ARCHIVED" } },
       orderBy: { updatedAt: "desc" },
-      select: { id: true, type: true, status: true, currentVersion: true, createdAt: true, updatedAt: true, versions: { where: { version: { equals: 1 } }, select: { id: true, version: true, stem: true, options: true, marks: true, negativeMarks: true } } },
+      select: { id: true, type: true, status: true, currentVersion: true, createdAt: true, updatedAt: true, versions: { orderBy: { version: "desc" }, take: 1, select: { id: true, version: true, stem: true, options: true, marks: true, negativeMarks: true } } },
     });
   }
 
@@ -41,11 +41,7 @@ export class QuestionsService {
   }
 
   private validateQuestionShape(type: QuestionType, options?: Record<string, unknown>, answerKey?: Record<string, unknown>) {
-    if ((type === QuestionType.MCQ_SINGLE || type === QuestionType.MCQ_MULTIPLE) && (!options || !answerKey)) {
-      throw new ForbiddenException("MCQ questions require options and an answer key");
-    }
-    if ((type === QuestionType.INTEGER || type === QuestionType.NUMERICAL) && !answerKey) {
-      throw new ForbiddenException("Numerical questions require an answer key");
-    }
+    if ((type === QuestionType.MCQ_SINGLE || type === QuestionType.MCQ_MULTIPLE) && (!options || !answerKey)) throw new ForbiddenException("MCQ questions require options and an answer key");
+    if ((type === QuestionType.INTEGER || type === QuestionType.NUMERICAL) && !answerKey) throw new ForbiddenException("Numerical questions require an answer key");
   }
 }
