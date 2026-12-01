@@ -1,8 +1,10 @@
 import { Module } from "@nestjs/common";
 import { ConfigModule } from "@nestjs/config";
 import { AuthModule } from "./auth/auth.module";
+import { ExamsModule } from "./exams/exams.module";
 import { HealthModule } from "./health/health.module";
 import { OrganizationsModule } from "./organizations/organizations.module";
+import { QuestionsModule } from "./questions/questions.module";
 import { PrismaModule } from "./database/prisma.module";
 import { environmentSchema } from "./config/environment";
 
@@ -12,6 +14,8 @@ import { environmentSchema } from "./config/environment";
     PrismaModule,
     AuthModule,
     OrganizationsModule,
+    ExamsModule,
+    QuestionsModule,
     HealthModule,
   ],
 })
