@@ -1,0 +1,13 @@
+{
+  "name": "competitive-exam-practice-platform",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@10.0.0",
+  "scripts": {
+    "dev:web": "pnpm --filter @exam-platform/web dev",
+    "dev:api": "pnpm --filter @exam-platform/api start:dev",
+    "build": "pnpm -r build",
+    "lint": "pnpm -r lint",
+    "typecheck": "pnpm -r typecheck"
+  }
+}
