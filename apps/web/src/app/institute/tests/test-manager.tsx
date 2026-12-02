@@ -5,10 +5,21 @@ import { apiRequest } from "@/lib/api";
 
 type Organization = { organization: { id: string }; role: string };
 type Question = { id: string; type: string; status: string };
-type TestItem = { id: string; title: string; status: string; currentVersion: number };\ntype Student = { id: string; user: { id: string; firstName: string; lastName?: string|null; email: string } };\ntype Members = { items: Array<{ id: string; role: string; user: Student["user"] }> };\ntype Assignment = { id: string; startsAt: string|null; endsAt: string|null; maxAttempts: number; recipients: Array<{userId:string}>; testVersion: { test: { title:string } }; _count:{attempts:number} };
+type TestItem = { id: string; title: string; status: string; currentVersion: number };
+type Student = { id: string; user: { id: string; firstName: string; lastName?: string|null; email: string } };
+type Members = { items: Array<{ id: string; role: string; user: Student["user"] }> };
+type Assignment = { id: string; startsAt: string|null; endsAt: string|null; maxAttempts: number; recipients: Array<{userId:string}>; testVersion: { test: { title:string } }; _count:{attempts:number} };
 export default function TestManager() {
   const [questions,setQuestions]=useState<Question[]>([]);
-  const [tests,setTests]=useState<TestItem[]>([]);\n  const [students,setStudents]=useState<Student[]>([]);\n  const [assignments,setAssignments]=useState<Assignment[]>([]);\n  const [selectedTest,setSelectedTest]=useState("");\n  const [selectedStudents,setSelectedStudents]=useState<string[]>([]);\n  const [assignAll,setAssignAll]=useState(false);\n  const [startsAt,setStartsAt]=useState("");\n  const [endsAt,setEndsAt]=useState("");\n  const [maxAttempts,setMaxAttempts]=useState("1");
+  const [tests,setTests]=useState<TestItem[]>([]);
+  const [students,setStudents]=useState<Student[]>([]);
+  const [assignments,setAssignments]=useState<Assignment[]>([]);
+  const [selectedTest,setSelectedTest]=useState("");
+  const [selectedStudents,setSelectedStudents]=useState<string[]>([]);
+  const [assignAll,setAssignAll]=useState(false);
+  const [startsAt,setStartsAt]=useState("");
+  const [endsAt,setEndsAt]=useState("");
+  const [maxAttempts,setMaxAttempts]=useState("1");
   const [title,setTitle]=useState("");
   const [duration,setDuration]=useState("3600");
   const [questionIds,setQuestionIds]=useState("");
@@ -31,7 +42,8 @@ export default function TestManager() {
   async function create(e:FormEvent){
     e.preventDefault();setBusy(true);setError("");setMessage("");
     try{
-      const ids=questionIds.split(/[\n,]+/).map(x=>x.trim()).filter(Boolean);
+      const ids=questionIds.split(/[
+,]+/).map(x=>x.trim()).filter(Boolean);
       if(!ids.length) throw new Error("Enter at least one approved question ID.");
       await apiRequest("/tests",{method:"POST",body:JSON.stringify({title,durationSecs:Number(duration),sections:[{title:"Section 1",position:1,questions:ids.map((questionId,index)=>({questionId,position:index+1}))}]})},true);
       setTitle("");setQuestionIds("");setMessage("Draft test created.");await load();
