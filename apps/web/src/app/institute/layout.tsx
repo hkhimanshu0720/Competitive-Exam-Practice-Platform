@@ -1,5 +1,6 @@
 import Link from "next/link";
 import "./institute.css";
+import OrganizationSwitcher from "./organization-switcher";
 
 const navigation = [
   { href: "/institute/dashboard", label: "Overview" },
@@ -19,7 +20,7 @@ export default function InstituteLayout({ children }: Readonly<{ children: React
         </nav>
         <Link className="institute-back" href="/dashboard">← Student workspace</Link>
       </aside>
-      <main className="institute-main">{children}</main>
+      <main className="institute-main"><OrganizationSwitcher />{children}</main>
     </div>
   );
 }

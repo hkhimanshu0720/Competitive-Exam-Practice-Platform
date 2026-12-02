@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, NotFoundException } from "@nestjs/comm
 import { Prisma, TestStatus } from "@prisma/client";
 import { PrismaService } from "../database/prisma.service";
 import { CreateTestDto } from "./dto/create-test.dto";
+import { CreateTestAssignmentDto } from "./dto/create-test-assignment.dto";
 
 @Injectable()
 export class TestsService {
@@ -59,6 +60,61 @@ export class TestsService {
 
   list(organizationId: string) {
     return this.prisma.test.findMany({ where: { organizationId }, orderBy: { updatedAt: "desc" }, select: { id: true, title: true, description: true, status: true, currentVersion: true, createdAt: true, updatedAt: true } });
+  }
+
+  async assign(testId: string, organizationId: string, actorId: string, dto: CreateTestAssignmentDto) {
+    const test = await this.prisma.test.findFirst({
+      where: { id: testId, organizationId, status: TestStatus.PUBLISHED },
+      include: { versions: { where: { version: { equals: 1 }, publishedAt: { not: null } }, select: { id: true }, take: 1 } },
+    });
+    if (!test || !test.versions[0]) throw new NotFoundException("Published test not found");
+    const startsAt = dto.startsAt ? new Date(dto.startsAt) : new Date();
+    const endsAt = dto.endsAt ? new Date(dto.endsAt) : null;
+    if (endsAt && endsAt <= startsAt) throw new BadRequestException("Assignment end must be after its start");
+    if (!dto.assignToAllStudents && (!dto.studentIds || dto.studentIds.length === 0)) {
+      throw new BadRequestException("Choose students or set assignToAllStudents to true");
+    }
+    const memberships = await this.prisma.membership.findMany({
+      where: { organizationId, role: "STUDENT", ...(dto.assignToAllStudents ? {} : { userId: { in: dto.studentIds } }) },
+      select: { userId: true },
+    });
+    if (!dto.assignToAllStudents && memberships.length !== new Set(dto.studentIds).size) {
+      throw new BadRequestException("Every selected user must be a student in this organization");
+    }
+    if (!memberships.length) throw new BadRequestException("No students are available for this assignment");
+    return this.prisma.testAssignment.create({
+      data: {
+        testVersionId: test.versions[0].id, organizationId, assignedById: actorId,
+        startsAt, endsAt, maxAttempts: dto.maxAttempts ?? 1,
+        recipients: { create: memberships.map(m => ({ userId: m.userId })) },
+      },
+      select: { id: true, startsAt: true, endsAt: true, maxAttempts: true, createdAt: true, recipients: { select: { userId: true } } },
+    });
+  }
+
+  listAssignments(organizationId: string) {
+    return this.prisma.testAssignment.findMany({
+      where: { organizationId },
+      orderBy: { createdAt: "desc" },
+      select: {
+        id: true, startsAt: true, endsAt: true, maxAttempts: true, createdAt: true,
+        testVersion: { select: { test: { select: { id: true, title: true } }, version: true } },
+        recipients: { select: { userId: true } },
+        _count: { select: { attempts: true } },
+      },
+    });
+  }
+
+  listAssignedToStudent(organizationId: string, userId: string) {
+    const now = new Date();
+    return this.prisma.testAssignment.findMany({
+      where: { organizationId, recipients: { some: { userId } }, AND: [{ OR: [{ startsAt: null }, { startsAt: { lte: now } }] }, { OR: [{ endsAt: null }, { endsAt: { gt: now } }] }] },
+      orderBy: { createdAt: "desc" },
+      select: { id: true, startsAt: true, endsAt: true, maxAttempts: true, createdAt: true,
+        testVersion: { select: { id: true, version: true, durationSecs: true, totalMarks: true, test: { select: { id: true, title: true, description: true } } } },
+        _count: { select: { attempts: true } },
+      },
+    });
   }
 
   private validatePositions(positions: number[], label: string) {

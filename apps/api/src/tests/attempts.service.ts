@@ -8,11 +8,28 @@ export class AttemptsService {
   constructor(private readonly prisma: PrismaService) {}
 
   async start(testId: string, organizationId: string, userId: string) {
-    const test = await this.prisma.test.findFirst({ where: { id: testId, organizationId, status: "PUBLISHED" }, include: { versions: { where: { version: 1 }, include: { sections: { orderBy: { position: "asc" }, include: { questions: { orderBy: { position: "asc" } } } } } } } });
-    const version = test?.versions[0];
-    if (!test || !version || !version.publishedAt) throw new NotFoundException("Published test not found");
     const now = new Date();
-    const attempt = await this.prisma.testAttempt.create({ data: { testVersionId: version.id, userId, expiresAt: new Date(now.getTime() + version.durationSecs * 1000) } });
+    const assignment = await this.prisma.testAssignment.findFirst({
+      where: { organizationId, recipients: { some: { userId } }, testVersion: { test: { id: testId } },
+        AND: [{ OR: [{ startsAt: null }, { startsAt: { lte: now } }] }, { OR: [{ endsAt: null }, { endsAt: { gt: now } }] }] },
+      select: { id: true },
+    });
+    if (!assignment) throw new NotFoundException("Active test assignment not found");
+    return this.startAssigned(assignment.id, organizationId, userId);
+  }
+
+
+  async startAssigned(assignmentId: string, organizationId: string, userId: string) {
+    const now = new Date();
+    const assignment = await this.prisma.testAssignment.findFirst({
+      where: { id: assignmentId, organizationId, recipients: { some: { userId } },
+        AND: [{ OR: [{ startsAt: null }, { startsAt: { lte: now } }] }, { OR: [{ endsAt: null }, { endsAt: { gt: now } }] }] },
+      include: { testVersion: { include: { test: true } }, _count: { select: { attempts: { where: { userId } } } } },
+    });
+    if (!assignment) throw new NotFoundException("Active test assignment not found");
+    if (assignment._count.attempts >= assignment.maxAttempts) throw new ConflictException("Maximum attempts reached for this assignment");
+    const version = assignment.testVersion;
+    const attempt = await this.prisma.testAttempt.create({ data: { assignmentId, testVersionId: version.id, userId, expiresAt: new Date(now.getTime() + version.durationSecs * 1000) } });
     return this.getAttempt(attempt.id, userId);
   }
 
@@ -29,7 +46,7 @@ export class AttemptsService {
     const versionMap = new Map(versions.map(v => [v.id, v]));
     const answerMap = new Map(attempt.answers.map(answer => [answer.testQuestionId, answer.response]));
     return {
-      id: attempt.id, status: attempt.status, startedAt: attempt.startedAt, expiresAt: attempt.expiresAt, serverTime: new Date(),
+      id: attempt.id, status: attempt.status, startedAt: attempt.startedAt, expiresAt: attempt.expiresAt, submittedAt: attempt.submittedAt, evaluatedAt: attempt.evaluatedAt, score: attempt.score, serverTime: new Date(),
       test: { title: attempt.testVersion.test.title, durationSecs: attempt.testVersion.durationSecs,
         sections: attempt.testVersion.sections.map(section => ({ id: section.id, title: section.title, questions: section.questions.map(q => {
           const content = versionMap.get(q.questionVersionId);
