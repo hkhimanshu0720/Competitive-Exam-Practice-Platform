@@ -1,4 +1,5 @@
 import Link from "next/link";
+import "./institute.css";
 
 const navigation = [
   { href: "/institute/dashboard", label: "Overview" },
