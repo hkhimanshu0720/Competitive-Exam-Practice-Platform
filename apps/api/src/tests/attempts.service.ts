@@ -8,12 +8,14 @@ export class AttemptsService {
   constructor(private readonly prisma: PrismaService) {}
 
   async start(testId: string, organizationId: string, userId: string) {
-    const test = await this.prisma.test.findFirst({ where: { id: testId, organizationId, status: "PUBLISHED" }, include: { versions: { where: { version: 1 }, include: { sections: { orderBy: { position: "asc" }, include: { questions: { orderBy: { position: "asc" } } } } } } } });
-    const version = test?.versions[0];
-    if (!test || !version || !version.publishedAt) throw new NotFoundException("Published test not found");
     const now = new Date();
-    const attempt = await this.prisma.testAttempt.create({ data: { testVersionId: version.id, userId, expiresAt: new Date(now.getTime() + version.durationSecs * 1000) } });
-    return this.getAttempt(attempt.id, userId);
+    const assignment = await this.prisma.testAssignment.findFirst({
+      where: { organizationId, recipients: { some: { userId } }, testVersion: { test: { id: testId } },
+        AND: [{ OR: [{ startsAt: null }, { startsAt: { lte: now } }] }, { OR: [{ endsAt: null }, { endsAt: { gt: now } }] }] },
+      select: { id: true },
+    });
+    if (!assignment) throw new NotFoundException("Active test assignment not found");
+    return this.startAssigned(assignment.id, organizationId, userId);
   }
 
 
