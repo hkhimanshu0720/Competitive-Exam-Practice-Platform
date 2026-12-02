@@ -15,6 +15,6 @@ export class ExamsService {
   }
 
   getExamSyllabus(examId: string) {
-    return this.prisma.exam.findFirst({ where: { id: examId, isActive: true }, select: { id: true, name: true, category: true, subjects: { orderBy: { name: "asc" }, select: { id: true, name: true, slug: true, chapters: { orderBy: { name: "asc" }, select: { id: true, name: true, slug: true, topics: { orderBy: { name: "asc" }, select: { id: true, name: true, slug: true } } } } } } } });
+    return this.prisma.exam.findFirst({ where: { OR: [{ id: examId }, { slug: examId }], isActive: true }, select: { id: true, name: true, category: true, subjects: { orderBy: { name: "asc" }, select: { id: true, name: true, slug: true, chapters: { orderBy: { name: "asc" }, select: { id: true, name: true, slug: true, topics: { orderBy: { name: "asc" }, select: { id: true, name: true, slug: true } } } } } } } });
   }
 }
