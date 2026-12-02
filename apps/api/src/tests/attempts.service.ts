@@ -51,7 +51,7 @@ export class AttemptsService {
   async getAttempt(attemptId: string, userId: string) {
     const attempt = await this.prisma.testAttempt.findFirst({ where: { id: attemptId, userId }, include: { testVersion: { include: { test: true, sections: { orderBy: { position: "asc" }, include: { questions: { orderBy: { position: "asc" } } } } } }, answers: true } });
     if (!attempt) throw new NotFoundException("Attempt not found");
-    if (attempt.status === AttemptStatus.IN_PROGRESS && attempt.expiresAt <= new Date()) return this.finalize(attempt.id, userId, true);
+    if (attempt.status === AttemptStatus.IN_PROGRESS && attempt.expiresAt <= new Date()) { await this.finalize(attempt.id, userId, true); return this.getAttempt(attemptId, userId); }
     const questionVersionIds = attempt.testVersion.sections.flatMap(section => section.questions.map(q => q.questionVersionId));
     const [versions, questionTypes] = await Promise.all([
       this.prisma.questionVersion.findMany({ where: { id: { in: questionVersionIds } }, select: { id: true, stem: true, options: true } }),
