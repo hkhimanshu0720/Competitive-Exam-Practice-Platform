@@ -16,6 +16,21 @@ export class AttemptsService {
     return this.getAttempt(attempt.id, userId);
   }
 
+
+  async startAssigned(assignmentId: string, organizationId: string, userId: string) {
+    const now = new Date();
+    const assignment = await this.prisma.testAssignment.findFirst({
+      where: { id: assignmentId, organizationId, recipients: { some: { userId } },
+        AND: [{ OR: [{ startsAt: null }, { startsAt: { lte: now } }] }, { OR: [{ endsAt: null }, { endsAt: { gt: now } }] }] },
+      include: { testVersion: { include: { test: true } }, _count: { select: { attempts: { where: { userId } } } } },
+    });
+    if (!assignment) throw new NotFoundException("Active test assignment not found");
+    if (assignment._count.attempts >= assignment.maxAttempts) throw new ConflictException("Maximum attempts reached for this assignment");
+    const version = assignment.testVersion;
+    const attempt = await this.prisma.testAttempt.create({ data: { assignmentId, testVersionId: version.id, userId, expiresAt: new Date(now.getTime() + version.durationSecs * 1000) } });
+    return this.getAttempt(attempt.id, userId);
+  }
+
   async getAttempt(attemptId: string, userId: string) {
     const attempt = await this.prisma.testAttempt.findFirst({ where: { id: attemptId, userId }, include: { testVersion: { include: { test: true, sections: { orderBy: { position: "asc" }, include: { questions: { orderBy: { position: "asc" } } } } } }, answers: true } });
     if (!attempt) throw new NotFoundException("Attempt not found");
