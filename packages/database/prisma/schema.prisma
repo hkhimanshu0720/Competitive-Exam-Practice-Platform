@@ -218,7 +218,7 @@ model TestVersion {
   test           Test         @relation(fields: [testId], references: [id], onDelete: Cascade)
   sections       TestSection[]
   attempts       TestAttempt[]
-  recipients     TestAssignmentRecipient[]
+  assignments    TestAssignment[]
   createdAt      DateTime     @default(now())
   @@unique([testId, version])
   @@index([testId, publishedAt])
@@ -257,6 +257,7 @@ model TestAssignment {
   startsAt       DateTime?
   endsAt         DateTime?
   maxAttempts    Int          @default(1)
+  testVersion    TestVersion  @relation(fields: [testVersionId], references: [id], onDelete: Restrict)
   attempts       TestAttempt[]
   recipients     TestAssignmentRecipient[]
   createdAt      DateTime     @default(now())
