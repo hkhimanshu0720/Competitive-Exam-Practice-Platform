@@ -24,4 +24,19 @@ export class OrganizationsService {
       orderBy: { createdAt: "asc" },
     });
   }
+ 
+  async listMembers(organizationId: string, page = 1, pageSize = 20) {
+    const safePage = Math.max(1, Math.floor(page) || 1);
+    const safeSize = Math.min(100, Math.max(1, Math.floor(pageSize) || 20));
+    const where = { organizationId, user: { status: "ACTIVE" as const } };
+    const [items, total] = await this.prisma.$transaction([
+      this.prisma.membership.findMany({
+        where, orderBy: [{ role: "asc" }, { createdAt: "desc" }],
+        skip: (safePage - 1) * safeSize, take: safeSize,
+        select: { id: true, role: true, createdAt: true, user: { select: { id: true, email: true, firstName: true, lastName: true, status: true } } },
+      }),
+      this.prisma.membership.count({ where }),
+    ]);
+    return { items, page: safePage, pageSize: safeSize, total, totalPages: Math.ceil(total / safeSize) };
+  }
 }
