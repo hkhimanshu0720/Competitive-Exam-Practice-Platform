@@ -42,8 +42,7 @@ export default function TestManager() {
   async function create(e:FormEvent){
     e.preventDefault();setBusy(true);setError("");setMessage("");
     try{
-      const ids=questionIds.split(/[
-,]+/).map(x=>x.trim()).filter(Boolean);
+      const ids=questionIds.split(/[\\n,]+/).map(x=>x.trim()).filter(Boolean);
       if(!ids.length) throw new Error("Enter at least one approved question ID.");
       await apiRequest("/tests",{method:"POST",body:JSON.stringify({title,durationSecs:Number(duration),sections:[{title:"Section 1",position:1,questions:ids.map((questionId,index)=>({questionId,position:index+1}))}]})},true);
       setTitle("");setQuestionIds("");setMessage("Draft test created.");await load();
