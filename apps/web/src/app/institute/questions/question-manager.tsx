@@ -3,7 +3,7 @@
 import { FormEvent, useEffect, useState } from "react";
 import { apiRequest } from "@/lib/api";
 
-type Question = { id: string; type: string; status: string; currentVersion: number };
+type Question = { id: string; type: string; status: string; currentVersion: number };\ntype Organization = { organization: { id: string }; role: string };
 export default function QuestionManager() {
   const [questions,setQuestions]=useState<Question[]>([]);
   const [stem,setStem]=useState("");
