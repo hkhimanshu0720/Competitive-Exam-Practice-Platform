@@ -24,6 +24,9 @@ export class AttemptsService {
     let attemptId: string;
     try {
       const created = await this.prisma.$transaction(async tx => {
+        // Serialize attempt creation per assignment so concurrent requests cannot
+        // both pass the max-attempts count before either inserts its attempt.
+        await tx.$queryRaw`SELECT "id" FROM "TestAssignment" WHERE "id" = ${assignmentId} AND "organizationId" = ${organizationId} FOR UPDATE`;
         const assignment = await tx.testAssignment.findFirst({
           where: { id: assignmentId, organizationId, recipients: { some: { userId } },
             AND: [{ OR: [{ startsAt: null }, { startsAt: { lte: now } }] }, { OR: [{ endsAt: null }, { endsAt: { gt: now } }] }] },
