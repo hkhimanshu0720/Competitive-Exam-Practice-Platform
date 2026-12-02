@@ -21,7 +21,11 @@ export class AttemptsService {
     if (!attempt) throw new NotFoundException("Attempt not found");
     if (attempt.status === AttemptStatus.IN_PROGRESS && attempt.expiresAt <= new Date()) return this.finalize(attempt.id, userId, true);
     const questionVersionIds = attempt.testVersion.sections.flatMap(section => section.questions.map(q => q.questionVersionId));
-    const versions = await this.prisma.questionVersion.findMany({ where: { id: { in: questionVersionIds } }, select: { id: true, stem: true, options: true } });
+    const [versions, questionTypes] = await Promise.all([
+      this.prisma.questionVersion.findMany({ where: { id: { in: questionVersionIds } }, select: { id: true, stem: true, options: true } }),
+      this.prisma.question.findMany({ where: { id: { in: attempt.testVersion.sections.flatMap(section => section.questions.map(q => q.questionId)) } }, select: { id: true, type: true } }),
+    ]);
+    const typeMap = new Map(questionTypes.map(q => [q.id, q.type]));
     const versionMap = new Map(versions.map(v => [v.id, v]));
     const answerMap = new Map(attempt.answers.map(answer => [answer.testQuestionId, answer.response]));
     return {
@@ -29,7 +33,7 @@ export class AttemptsService {
       test: { title: attempt.testVersion.test.title, durationSecs: attempt.testVersion.durationSecs,
         sections: attempt.testVersion.sections.map(section => ({ id: section.id, title: section.title, questions: section.questions.map(q => {
           const content = versionMap.get(q.questionVersionId);
-          return { id: q.id, position: q.position, marks: q.marks, negativeMarks: q.negativeMarks, stem: content?.stem ?? null, options: content?.options ?? null };
+          return { id: q.id, questionType: typeMap.get(q.questionId) ?? "MCQ_SINGLE", position: q.position, marks: q.marks, negativeMarks: q.negativeMarks, stem: content?.stem ?? null, options: content?.options ?? null };
         }) })) },
       answers: Object.fromEntries(answerMap),
     };
