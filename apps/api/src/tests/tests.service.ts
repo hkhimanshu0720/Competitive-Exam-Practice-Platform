@@ -105,6 +105,18 @@ export class TestsService {
     });
   }
 
+  listAssignedToStudent(organizationId: string, userId: string) {
+    const now = new Date();
+    return this.prisma.testAssignment.findMany({
+      where: { organizationId, recipients: { some: { userId } }, AND: [{ OR: [{ startsAt: null }, { startsAt: { lte: now } }] }, { OR: [{ endsAt: null }, { endsAt: { gt: now } }] }] },
+      orderBy: { createdAt: "desc" },
+      select: { id: true, startsAt: true, endsAt: true, maxAttempts: true, createdAt: true,
+        testVersion: { select: { id: true, version: true, durationSecs: true, totalMarks: true, test: { select: { id: true, title: true, description: true } } } },
+        _count: { select: { attempts: true } },
+      },
+    });
+  }
+
   private validatePositions(positions: number[], label: string) {
     if (new Set(positions).size !== positions.length) throw new BadRequestException(label + " positions must be unique");
   }
