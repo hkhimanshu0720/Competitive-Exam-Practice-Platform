@@ -1,2 +1,3 @@
 import ExamCatalog from "./exam-catalog";
-export default function ExamsPage() { return <ExamCatalog />; }
+import ExamTests from "./exam-tests";
+export default function ExamsPage() { return <><ExamCatalog /><ExamTests /></>; }

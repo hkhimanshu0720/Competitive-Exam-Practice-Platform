@@ -13,6 +13,8 @@ export class TestsController {
   constructor(private readonly tests: TestsService) {}
   @Post() @UseGuards(OrganizationRoleGuard) @OrganizationRoles(MembershipRole.INSTITUTE_ADMIN, MembershipRole.FACULTY)
   create(@Req() req: { user: { id: string }; organization: { id: string } }, @Body() dto: CreateTestDto) { return this.tests.create(req.organization.id, req.user.id, dto); }
+  @Get("available") @UseGuards(OrganizationRoleGuard) @OrganizationRoles(MembershipRole.STUDENT)
+  available(@Req() req: { organization: { id: string } }) { return this.tests.listPublishedForStudents(req.organization.id); }
   @Get() list(@Req() req: { organization: { id: string } }) { return this.tests.list(req.organization.id); }
   @Post(":id/publish") @UseGuards(OrganizationRoleGuard) @OrganizationRoles(MembershipRole.INSTITUTE_ADMIN)
   publish(@Param("id") id: string, @Req() req: { organization: { id: string } }) { return this.tests.publish(id, req.organization.id); }
