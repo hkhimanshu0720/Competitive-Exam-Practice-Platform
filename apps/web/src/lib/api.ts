@@ -5,6 +5,8 @@ export async function apiRequest<T>(path: string, options: RequestInit = {}, aut
   const headers = new Headers(options.headers);
   if (options.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
   if (authenticated && token) headers.set("Authorization", `Bearer ${token}`);
+  const organizationId = typeof window !== "undefined" ? window.sessionStorage.getItem("preppilot.organizationId") : null;
+  if (authenticated && organizationId) headers.set("X-Organization-Id", organizationId);
   const response = await fetch(`${API_BASE_URL}${path}`, { ...options, headers, cache: "no-store" });
   const payload = await response.json().catch(() => null);
   if (!response.ok) {
