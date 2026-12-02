@@ -44,7 +44,7 @@ export class AttemptsService {
     const versionMap = new Map(versions.map(v => [v.id, v]));
     const answerMap = new Map(attempt.answers.map(answer => [answer.testQuestionId, answer.response]));
     return {
-      id: attempt.id, status: attempt.status, startedAt: attempt.startedAt, expiresAt: attempt.expiresAt, serverTime: new Date(),
+      id: attempt.id, status: attempt.status, startedAt: attempt.startedAt, expiresAt: attempt.expiresAt, submittedAt: attempt.submittedAt, evaluatedAt: attempt.evaluatedAt, score: attempt.score, serverTime: new Date(),
       test: { title: attempt.testVersion.test.title, durationSecs: attempt.testVersion.durationSecs,
         sections: attempt.testVersion.sections.map(section => ({ id: section.id, title: section.title, questions: section.questions.map(q => {
           const content = versionMap.get(q.questionVersionId);
