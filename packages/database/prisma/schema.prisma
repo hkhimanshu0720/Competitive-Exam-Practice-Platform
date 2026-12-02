@@ -258,6 +258,7 @@ model TestAssignment {
   endsAt         DateTime?
   maxAttempts    Int          @default(1)
   attempts       TestAttempt[]
+  recipients     TestAssignmentRecipient[]
   createdAt      DateTime     @default(now())
   @@index([organizationId, startsAt, endsAt])
   @@index([testVersionId])
