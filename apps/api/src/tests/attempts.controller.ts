@@ -12,6 +12,7 @@ import { AttemptsService } from "./attempts.service";
 @OrganizationRoles(MembershipRole.STUDENT)
 export class AttemptsController {
   constructor(private readonly attempts: AttemptsService) {}
+  @Post("assignments/:assignmentId/start") startAssigned(@Param("assignmentId") id: string, @Req() req: { user: { id: string }; organization: { id: string } }) { return this.attempts.startAssigned(id, req.organization.id, req.user.id); }
   @Post(":testId/attempts") start(@Param("testId") testId: string, @Req() req: { user: { id: string }; organization: { id: string } }) { return this.attempts.start(testId, req.organization.id, req.user.id); }
   @Get("attempts/:attemptId") get(@Param("attemptId") id: string, @Req() req: { user: { id: string } }) { return this.attempts.getAttempt(id, req.user.id); }
   @Post("attempts/:attemptId/answers") save(@Param("attemptId") id: string, @Req() req: { user: { id: string } }, @Body() dto: SaveAnswerDto) { return this.attempts.save(id, req.user.id, dto); }
