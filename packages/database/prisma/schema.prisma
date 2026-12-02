@@ -7,15 +7,55 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-enum UserStatus { ACTIVE INVITED SUSPENDED }
-enum OrganizationStatus { ACTIVE SUSPENDED }
-enum MembershipRole { STUDENT FACULTY INSTITUTE_ADMIN PLATFORM_ADMIN }
-enum ExamCategory { JEE_MAIN JEE_ADVANCED NEET SSC BANKING RAILWAY GATE CUET CAT OTHER }
-enum QuestionType { MCQ_SINGLE MCQ_MULTIPLE INTEGER NUMERICAL }
-enum QuestionStatus { DRAFT IN_REVIEW APPROVED ARCHIVED }
-enum QuestionOwnerType { PLATFORM ORGANIZATION }
-enum InvitationStatus { PENDING ACCEPTED EXPIRED REVOKED }
-
+enum UserStatus {
+  ACTIVE
+  INVITED
+  SUSPENDED
+}
+enum OrganizationStatus {
+  ACTIVE
+  SUSPENDED
+}
+enum MembershipRole {
+  STUDENT
+  FACULTY
+  INSTITUTE_ADMIN
+  PLATFORM_ADMIN
+}
+enum ExamCategory {
+  JEE_MAIN
+  JEE_ADVANCED
+  NEET
+  SSC
+  BANKING
+  RAILWAY
+  GATE
+  CUET
+  CAT
+  OTHER
+}
+enum QuestionType {
+  MCQ_SINGLE
+  MCQ_MULTIPLE
+  INTEGER
+  NUMERICAL
+}
+enum QuestionStatus {
+  DRAFT
+  IN_REVIEW
+  APPROVED
+  ARCHIVED
+}
+enum QuestionOwnerType {
+  PLATFORM
+  ORGANIZATION
+}
+enum InvitationStatus {
+  PENDING
+  ACCEPTED
+  EXPIRED
+  REVOKED
+}
 model User {
   id                String          @id @default(cuid())
   email             String          @unique
@@ -189,9 +229,17 @@ model AuditLog {
 }
 
 
-enum TestStatus { DRAFT PUBLISHED ARCHIVED }
-enum AttemptStatus { IN_PROGRESS SUBMITTED EXPIRED EVALUATED }
-
+enum TestStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+enum AttemptStatus {
+  IN_PROGRESS
+  SUBMITTED
+  EXPIRED
+  EVALUATED
+}
 model Test {
   id             String       @id @default(cuid())
   organizationId String?
