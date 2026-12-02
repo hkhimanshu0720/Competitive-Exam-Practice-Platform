@@ -26,6 +26,7 @@ model User {
   memberships       Membership[]
   sessions          AuthSession[]
   sentInvitations   Invitation[]    @relation("InvitationSender")
+  testAssignmentRecipients TestAssignmentRecipient[]
   createdQuestions  Question[]      @relation("QuestionCreator")
   auditEvents       AuditLog[]      @relation("AuditActor")
   createdAt         DateTime        @default(now())
@@ -217,6 +218,7 @@ model TestVersion {
   test           Test         @relation(fields: [testId], references: [id], onDelete: Cascade)
   sections       TestSection[]
   attempts       TestAttempt[]
+  recipients     TestAssignmentRecipient[]
   createdAt      DateTime     @default(now())
   @@unique([testId, version])
   @@index([testId, publishedAt])
@@ -259,6 +261,18 @@ model TestAssignment {
   createdAt      DateTime     @default(now())
   @@index([organizationId, startsAt, endsAt])
   @@index([testVersionId])
+}
+
+
+model TestAssignmentRecipient {
+  id           String         @id @default(cuid())
+  assignmentId String
+  userId       String
+  assignment   TestAssignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  user         User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt    DateTime       @default(now())
+  @@unique([assignmentId, userId])
+  @@index([userId, createdAt])
 }
 
 model TestAttempt {
