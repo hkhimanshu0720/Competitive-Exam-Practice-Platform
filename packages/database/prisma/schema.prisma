@@ -218,7 +218,6 @@ model TestVersion {
   test           Test         @relation(fields: [testId], references: [id], onDelete: Cascade)
   sections       TestSection[]
   attempts       TestAttempt[]
-  recipients     TestAssignmentRecipient[]
   createdAt      DateTime     @default(now())
   @@unique([testId, version])
   @@index([testId, publishedAt])
