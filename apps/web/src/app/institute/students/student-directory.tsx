@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { apiRequest } from "@/lib/api";
+import "./directory.css";
 
 type Member = { id:string; role:string; createdAt:string; user:{id:string;email:string;firstName:string;lastName?:string|null;status:string} };
 type Page = {items:Member[];page:number;pageSize:number;total:number;totalPages:number};
