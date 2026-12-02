@@ -20,3 +20,5 @@
 @media(max-width:480px){.catalog-grid{grid-template-columns:1fr}.catalog-card>div{grid-template-columns:1fr 1fr}}
 
 .side-logout{background:transparent;border:0;text-align:left;font:inherit;cursor:pointer}.empty-state{padding:22px 0;color:#87928a;font-size:11px}.form-error{color:#a33b35!important;background:#fff2f0!important;padding:10px;border-radius:5px;font-size:11px!important}.auth-card small a{color:var(--green);font-weight:700}
+
+.syllabus-list{display:grid;gap:14px;margin-bottom:22px}.syllabus-card{background:#fff;border:1px solid var(--line);border-radius:9px;padding:23px}.syllabus-card h2{font:700 17px Manrope;margin:0 0 15px}.syllabus-chapter{border-top:1px solid #edf0eb;padding:13px 0;font-size:12px}.syllabus-chapter ul{display:flex;flex-wrap:wrap;gap:7px 24px;margin:10px 0 0;padding-left:17px;color:#758178;font-size:11px}.syllabus-chapter li{padding:2px 0}
