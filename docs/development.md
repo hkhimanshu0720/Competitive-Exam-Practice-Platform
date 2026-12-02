@@ -19,11 +19,27 @@ cp .env.example .env
 pnpm install
 ```
 
+## Database migrations
+
+The repository includes an initial PostgreSQL migration under `packages/database/prisma/migrations`. After configuring `.env` and starting PostgreSQL, apply committed migrations with:
+
+```bash
+pnpm --filter @exam-platform/database db:migrate:deploy
+```
+
+Check migration status with:
+
+```bash
+pnpm --filter @exam-platform/database db:migrate:status
+```
+
+For local schema iteration only, use `db:migrate` to create a development migration. Do not use `prisma db push` as a substitute for committed migrations in shared environments.
+
 ## Generate Prisma client and validate schema
 
 ```bash
-pnpm --filter @exam-platform/database db:generate
 pnpm --filter @exam-platform/database db:validate
+pnpm --filter @exam-platform/database db:generate
 ```
 
 ## Run applications
