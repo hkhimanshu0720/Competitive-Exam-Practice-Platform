@@ -38,6 +38,7 @@ describe("AttemptsService", () => {
       },
       question: { findMany: jest.fn().mockResolvedValue([{ id: "question-1", type: "MCQ_SINGLE" }]) }
     };
+    (prisma as any).withUserContext = async (_userId: string, work: (db: any) => Promise<unknown>) => work(prisma);
     const service = new AttemptsService(prisma as any);
 
     const result = await service.getAttempt("attempt-1", "student-1");
