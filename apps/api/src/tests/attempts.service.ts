@@ -11,6 +11,7 @@ export class AttemptsService {
     attemptId: string,
     userId: string,
     work: (tx: Prisma.TransactionClient) => Promise<T>,
+    options?: { isolationLevel?: Prisma.TransactionIsolationLevel },
   ): Promise<T> {
     const scope = await this.prisma.testAttempt.findFirst({
       where: { id: attemptId, userId },
@@ -18,8 +19,8 @@ export class AttemptsService {
     });
     if (!scope) throw new NotFoundException("Attempt not found");
     const organizationId = scope.assignment?.organizationId;
-    if (organizationId) return this.prisma.withOrganizationContext(organizationId, work);
-    return this.prisma.$transaction(work);
+    if (organizationId) return this.prisma.withOrganizationContext(organizationId, work, options);
+    return this.prisma.$transaction(work, options);
   }
 
   async start(testId: string, organizationId: string, userId: string) {
@@ -140,13 +141,13 @@ export class AttemptsService {
         update: { response: response as Prisma.InputJsonValue, savedAt: new Date() },
         select: { id: true, testQuestionId: true, savedAt: true },
       });
-    });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   }
 
   async submit(attemptId: string, userId: string) { return this.finalize(attemptId, userId, false); }
 
   private async finalize(attemptId: string, userId: string, expired: boolean) {
-    return this.prisma.$transaction(async tx => {
+    return this.withAttemptContext(attemptId, userId, async tx => {
       // Lock the attempt row to coordinate submission with in-flight answer saves.
       await tx.$queryRaw`SELECT "id" FROM "TestAttempt" WHERE "id" = ${attemptId} AND "userId" = ${userId} FOR UPDATE`;
       const attempt = await tx.testAttempt.findFirst({ where: { id: attemptId, userId }, include: { testVersion: { include: { sections: { include: { questions: true } } } }, answers: true } });
