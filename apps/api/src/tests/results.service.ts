@@ -72,7 +72,7 @@ export class ResultsService {
       readGroup(standaloneIds),
       ...[...groups.entries()].map(([organizationId, ids]) => readGroup(ids, organizationId)),
     ]);
-    const attempts = batches.flat();
+    const attempts: any[] = batches.flat() as any[];
     attempts.sort((left: any, right: any) =>
       (right.submittedAt?.getTime?.() ?? right.startedAt.getTime()) -
       (left.submittedAt?.getTime?.() ?? left.startedAt.getTime()),
