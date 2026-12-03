@@ -27,6 +27,7 @@ describeIfDatabase("PostgreSQL row-level security integration", () => {
     const appUrl = new URL(databaseUrl!);
     appUrl.username = roleName;
     appUrl.password = rolePassword;
+    appUrl.searchParams.set("connection_limit", "1");
     app = new PrismaClient({ datasources: { db: { url: appUrl.toString() } } });
     await app.$connect();
     const roles = await app.$queryRaw<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>`
