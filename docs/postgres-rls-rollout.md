@@ -28,6 +28,18 @@ The API has a transaction-scoped helper, `PrismaService.withOrganizationContext(
 
 `User`, `AuthSession`, `Exam`, `Subject`, `Chapter`, and `Topic` are currently global or user-owned identity/catalog data. Do not add organization-only policies to them without a separate access model.
 
+## Identity bootstrap and user-owned attempt access
+
+Tenant context cannot be discovered safely by first querying tenant-protected rows with no context. The application has a few intentional bootstrap reads that must be covered by a separate authenticated-user context:
+
+- Organization discovery reads the signed-in user's own memberships before an organization is selected.
+- Attempt and result routes resolve an attempt's persisted assignment to discover its organization, while first verifying that the attempt belongs to the signed-in user.
+- Student history/dashboard first enumerate that student's attempts, then group assigned attempts by verified organization and read each group under its tenant context. Standalone practice attempts remain user-owned.
+
+Before enabling RLS, add a transaction-scoped `app.current_user_id` setting, populated only from the authenticated server-side principal (never a request body or arbitrary header). Use it for narrowly scoped user-owned policies on `Membership` discovery and `TestAttempt` bootstrap reads. A bootstrap query must return only rows whose `userId` equals this setting; it must not grant access to another user's attempt or membership. For organization-scoped follow-up reads, set both the verified user and organization context and keep all queries in the same transaction.
+
+Do not solve bootstrap access by making tenant policies permissive when organization context is absent. Missing user context must fail closed. Add integration coverage for two users, two organizations, cross-user attempt IDs, standalone attempts, and assigned attempts whose organization is resolved from the persisted assignment.
+
 ## Required application wiring before enabling policies
 
 1. Establish the authenticated organization membership first; never treat the client-supplied organization header as proof of membership.
