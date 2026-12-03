@@ -23,7 +23,7 @@ describe("AttemptsService.submit", () => {
 
     const result = await service.submit("attempt-1", "student-1");
 
-    expect(result).toEqual({ id: "attempt-1", status: AttemptStatus.EVALUATED, score: tx.testAttempt.findFirst.mock.results[0].value.score });
+    expect(result).toEqual({ id: "attempt-1", status: AttemptStatus.EVALUATED, score: { toString: () => "12.5" } });
     expect(tx.testAttempt.updateMany).not.toHaveBeenCalled();
     expect(tx.questionVersion.findMany).not.toHaveBeenCalled();
     expect(tx.attemptAnswer.update).not.toHaveBeenCalled();
