@@ -90,4 +90,20 @@ describeIfDatabase("PostgreSQL row-level security integration", () => {
       `).rejects.toThrow();
     });
   });
+ 
+  it("clears transaction-local tenant context before a pooled connection is reused", async () => {
+    await app.$transaction(async tx => {
+      await tx.$executeRaw`SELECT set_config('app.current_organization_id', 'org-temporary', true)`;
+      const inside = await tx.$queryRaw<Array<{ tenant: string | null }>>`
+        SELECT current_setting('app.current_organization_id', true) AS tenant
+      `;
+      expect(inside[0].tenant).toBe("org-temporary");
+    });
+
+    const outside = await app.$queryRaw<Array<{ tenant: string | null }>>`
+      SELECT current_setting('app.current_organization_id', true) AS tenant
+    `;
+    expect(outside[0].tenant).toBeNull();
+  });
+
 });
