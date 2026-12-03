@@ -32,6 +32,9 @@ describe("AttemptsService.submit", () => {
     expect(tx.questionVersion.findMany).not.toHaveBeenCalled();
     expect(tx.attemptAnswer.update).not.toHaveBeenCalled();
     expect(tx.$queryRaw).toHaveBeenCalled();
+    expect(prisma.testAttempt.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: "attempt-1", userId: "student-1" }
+    }));
     expect(tx.testAttempt.findFirst).toHaveBeenCalledWith(expect.objectContaining({
       where: { id: "attempt-1", userId: "student-1" }
     }));
@@ -49,7 +52,7 @@ describe("AttemptsService.submit", () => {
     const service = new AttemptsService(prisma as any);
 
     await expect(service.submit("attempt-1", "different-student")).rejects.toThrow("Attempt not found");
-    expect(tx.testAttempt.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+    expect(prisma.testAttempt.findFirst).toHaveBeenCalledWith(expect.objectContaining({
       where: { id: "attempt-1", userId: "different-student" }
     }));
   });
