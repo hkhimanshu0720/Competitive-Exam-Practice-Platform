@@ -37,7 +37,7 @@ describe("AttemptsService expiration handling", () => {
 
     const result = await service.getAttempt("attempt-expired", "student-1");
 
-    expect(finalize).toHaveBeenCalledWith("attempt-expired", "student-1", true);
+    expect(finalize).toHaveBeenCalledWith("attempt-expired", "student-1", true, undefined);
     expect(prisma.testAttempt.findFirst).toHaveBeenCalledTimes(2);
     expect(result.status).toBe(AttemptStatus.EXPIRED);
   });
