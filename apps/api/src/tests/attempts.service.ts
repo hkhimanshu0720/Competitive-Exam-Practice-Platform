@@ -12,13 +12,14 @@ export class AttemptsService {
     userId: string,
     work: (tx: Prisma.TransactionClient) => Promise<T>,
     options?: { isolationLevel?: Prisma.TransactionIsolationLevel },
+    trustedOrganizationId?: string,
   ): Promise<T> {
-    const scope = await this.prisma.testAttempt.findFirst({
+    const scope = trustedOrganizationId ? null : await this.prisma.testAttempt.findFirst({
       where: { id: attemptId, userId },
       select: { id: true, assignment: { select: { organizationId: true } } },
     });
-    if (!scope) throw new NotFoundException("Attempt not found");
-    const organizationId = scope.assignment?.organizationId;
+    if (!trustedOrganizationId && !scope) throw new NotFoundException("Attempt not found");
+    const organizationId = trustedOrganizationId ?? scope?.assignment?.organizationId;
     if (organizationId) return this.prisma.withOrganizationContext(organizationId, work, options);
     return this.prisma.$transaction(work, options);
   }
@@ -66,13 +67,13 @@ export class AttemptsService {
     return this.getAttempt(attemptId, userId);
   }
 
-  async getAttempt(attemptId: string, userId: string): Promise<any> {
-    const scope = await this.prisma.testAttempt.findFirst({
+  async getAttempt(attemptId: string, userId: string, organizationId?: string): Promise<any> {
+    const scope = organizationId ? null : await this.prisma.testAttempt.findFirst({
       where: { id: attemptId, userId },
       select: { id: true, assignment: { select: { organizationId: true } } },
     });
-    if (!scope) throw new NotFoundException("Attempt not found");
-    const organizationId = scope.assignment?.organizationId;
+    if (!organizationId && !scope) throw new NotFoundException("Attempt not found");
+    organizationId = organizationId ?? scope?.assignment?.organizationId;
     if (!organizationId) {
       // Standalone practice attempts have no organization tenant.
       return this.getAttemptData(this.prisma, attemptId, userId);
@@ -111,7 +112,7 @@ export class AttemptsService {
     };
   }
 
-  async save(attemptId: string, userId: string, dto: SaveAnswerDto) {
+  async save(attemptId: string, userId: string, dto: SaveAnswerDto, organizationId?: string) {
     return this.withAttemptContext(attemptId, userId, async tx => {
       // Serialize answer writes with finalization so no answer can be saved
       // after the attempt has been evaluated.
@@ -141,12 +142,12 @@ export class AttemptsService {
         update: { response: response as Prisma.InputJsonValue, savedAt: new Date() },
         select: { id: true, testQuestionId: true, savedAt: true },
       });
-    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }, organizationId);
   }
 
-  async submit(attemptId: string, userId: string) { return this.finalize(attemptId, userId, false); }
+  async submit(attemptId: string, userId: string, organizationId?: string) { return this.finalize(attemptId, userId, false, organizationId); }
 
-  private async finalize(attemptId: string, userId: string, expired: boolean) {
+  private async finalize(attemptId: string, userId: string, expired: boolean, organizationId?: string) {
     return this.withAttemptContext(attemptId, userId, async tx => {
       // Lock the attempt row to coordinate submission with in-flight answer saves.
       await tx.$queryRaw`SELECT "id" FROM "TestAttempt" WHERE "id" = ${attemptId} AND "userId" = ${userId} FOR UPDATE`;
@@ -170,7 +171,7 @@ export class AttemptsService {
       const result = await tx.testAttempt.updateMany({ where: { id: attempt.id, status: AttemptStatus.IN_PROGRESS }, data: { status, submittedAt: new Date(), evaluatedAt: new Date(), score } });
       if (result.count !== 1) throw new ConflictException("Attempt was submitted concurrently");
       return { id: attempt.id, status, score };
-    });
+    }, undefined, organizationId);
   }
 
   private equalResponse(response: Prisma.JsonValue | null, answerKey: Prisma.JsonValue | null): boolean {
