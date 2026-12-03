@@ -73,13 +73,13 @@ export class AttemptsService {
       select: { id: true, assignment: { select: { organizationId: true } } },
     });
     if (!organizationId && !scope) throw new NotFoundException("Attempt not found");
-    organizationId = organizationId ?? scope?.assignment?.organizationId;
-    if (!organizationId) {
+    const resolvedOrganizationId = organizationId ?? scope?.assignment?.organizationId ?? undefined;
+    if (!resolvedOrganizationId) {
       // Standalone practice attempts have no organization tenant.
-      return this.getAttemptData(this.prisma, attemptId, userId, organizationId);
+      return this.getAttemptData(this.prisma, attemptId, userId, resolvedOrganizationId);
     }
-    return this.prisma.withOrganizationContext(organizationId, tx =>
-      this.getAttemptData(tx, attemptId, userId, organizationId),
+    return this.prisma.withOrganizationContext(resolvedOrganizationId, tx =>
+      this.getAttemptData(tx, attemptId, userId, resolvedOrganizationId),
     );
   }
 
@@ -91,15 +91,15 @@ export class AttemptsService {
     if (!attempt) throw new NotFoundException("Attempt not found");
     if (attempt.status === AttemptStatus.IN_PROGRESS && attempt.expiresAt <= new Date()) {
       await this.finalize(attempt.id, userId, true, organizationId);
-      return this.getAttempt(attemptId, userId);
+      return this.getAttempt(attemptId, userId, organizationId);
     }
     const questionVersionIds = attempt.testVersion.sections.flatMap((section: any) => section.questions.map((q: any) => q.questionVersionId));
     const [versions, questionTypes] = await Promise.all([
       db.questionVersion.findMany({ where: { id: { in: questionVersionIds } }, select: { id: true, stem: true, options: true } }),
       db.question.findMany({ where: { id: { in: attempt.testVersion.sections.flatMap((section: any) => section.questions.map((q: any) => q.questionId)) } }, select: { id: true, type: true } }),
     ]);
-    const typeMap = new Map(questionTypes.map((q: any) => [q.id, q.type]));
-    const versionMap = new Map(versions.map((v: any) => [v.id, v]));
+    const typeMap = new Map<string, string>(questionTypes.map((q: any) => [q.id, q.type]));
+    const versionMap = new Map<string, { stem: string; options: Prisma.JsonValue }>(versions.map((v: any) => [v.id, { stem: v.stem, options: v.options }]));
     const answerMap = new Map(attempt.answers.map((answer: any) => [answer.testQuestionId, answer.response]));
     return {
       id: attempt.id, status: attempt.status, startedAt: attempt.startedAt, expiresAt: attempt.expiresAt, submittedAt: attempt.submittedAt, evaluatedAt: attempt.evaluatedAt, score: attempt.score, serverTime: new Date(),
