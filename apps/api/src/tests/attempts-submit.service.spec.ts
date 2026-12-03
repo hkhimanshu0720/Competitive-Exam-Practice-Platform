@@ -3,13 +3,14 @@ import { AttemptsService } from "./attempts.service";
 
 describe("AttemptsService.submit", () => {
   it("treats repeated submission of an already evaluated attempt as idempotent", async () => {
+    const score = { toString: () => "12.5" };
     const tx = {
       $queryRaw: jest.fn(),
       testAttempt: {
         findFirst: jest.fn().mockResolvedValue({
           id: "attempt-1",
           status: AttemptStatus.EVALUATED,
-          score: { toString: () => "12.5" }
+          score
         }),
         updateMany: jest.fn()
       },
@@ -23,7 +24,9 @@ describe("AttemptsService.submit", () => {
 
     const result = await service.submit("attempt-1", "student-1");
 
-    expect(result).toEqual({ id: "attempt-1", status: AttemptStatus.EVALUATED, score: { toString: () => "12.5" } });
+    expect(result.id).toBe("attempt-1");
+    expect(result.status).toBe(AttemptStatus.EVALUATED);
+    expect(result.score).toBe(score);
     expect(tx.testAttempt.updateMany).not.toHaveBeenCalled();
     expect(tx.questionVersion.findMany).not.toHaveBeenCalled();
     expect(tx.attemptAnswer.update).not.toHaveBeenCalled();
