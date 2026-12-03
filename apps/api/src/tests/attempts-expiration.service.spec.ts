@@ -30,6 +30,7 @@ describe("AttemptsService expiration handling", () => {
       questionVersion: { findMany: jest.fn().mockResolvedValue([]) },
       question: { findMany: jest.fn().mockResolvedValue([]) }
     };
+    (prisma as any).withUserContext = async (_userId: string, work: (db: any) => Promise<unknown>) => work(prisma);
     const service = new AttemptsService(prisma as any);
     const finalize = jest.spyOn(service as any, "finalize").mockResolvedValue({
       id: "attempt-expired",
