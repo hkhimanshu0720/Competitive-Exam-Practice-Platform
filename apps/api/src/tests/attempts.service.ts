@@ -9,23 +9,23 @@ export class AttemptsService {
 
   async start(testId: string, organizationId: string, userId: string) {
     const now = new Date();
-    const assignment = await this.prisma.testAssignment.findFirst({
-      where: { organizationId, recipients: { some: { userId } }, testVersion: { test: { id: testId } },
-        AND: [{ OR: [{ startsAt: null }, { startsAt: { lte: now } }] }, { OR: [{ endsAt: null }, { endsAt: { gt: now } }] }] },
-      select: { id: true },
-    });
+    const assignment = await this.prisma.withOrganizationContext(organizationId, tx =>
+      tx.testAssignment.findFirst({
+        where: { organizationId, recipients: { some: { userId } }, testVersion: { test: { id: testId } },
+          AND: [{ OR: [{ startsAt: null }, { startsAt: { lte: now } }] }, { OR: [{ endsAt: null }, { endsAt: { gt: now } }] }] },
+        select: { id: true },
+      }),
+    );
     if (!assignment) throw new NotFoundException("Active test assignment not found");
     return this.startAssigned(assignment.id, organizationId, userId);
   }
-
 
   async startAssigned(assignmentId: string, organizationId: string, userId: string) {
     const now = new Date();
     let attemptId: string;
     try {
-      const created = await this.prisma.$transaction(async tx => {
-        // Serialize attempt creation per assignment so concurrent requests cannot
-        // both pass the max-attempts count before either inserts its attempt.
+      const created = await this.prisma.withOrganizationContext(organizationId, async tx => {
+        // Lock the tenant-owned assignment row before checking the attempt limit.
         await tx.$queryRaw`SELECT "id" FROM "TestAssignment" WHERE "id" = ${assignmentId} AND "organizationId" = ${organizationId} FOR UPDATE`;
         const assignment = await tx.testAssignment.findFirst({
           where: { id: assignmentId, organizationId, recipients: { some: { userId } },
@@ -35,12 +35,11 @@ export class AttemptsService {
         if (!assignment) throw new NotFoundException("Active test assignment not found");
         const attempts = await tx.testAttempt.count({ where: { assignmentId, userId } });
         if (attempts >= assignment.maxAttempts) throw new ConflictException("Maximum attempts reached for this assignment");
-        const createdAttempt = await tx.testAttempt.create({
+        return tx.testAttempt.create({
           data: { assignmentId, testVersionId: assignment.testVersionId, userId, expiresAt: new Date(now.getTime() + assignment.testVersion.durationSecs * 1000) },
           select: { id: true },
         });
-        return createdAttempt;
-      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+      });
       attemptId = created.id;
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2034") {
