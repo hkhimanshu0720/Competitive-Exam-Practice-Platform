@@ -18,11 +18,11 @@ export class OrganizationsService {
   }
 
   listForUser(userId: string) {
-    return this.prisma.membership.findMany({
+    return this.prisma.withUserContext(userId, tx => tx.membership.findMany({
       where: { userId, organization: { status: "ACTIVE" } },
       select: { role: true, createdAt: true, organization: { select: { id: true, name: true, slug: true, status: true } } },
       orderBy: { createdAt: "asc" },
-    });
+    }));
   }
  
   async listMembers(organizationId: string, page = 1, pageSize = 20) {
