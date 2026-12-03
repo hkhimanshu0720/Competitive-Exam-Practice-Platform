@@ -50,10 +50,8 @@ export class TestsService {
       const version = test.versions[0];
       if (!version || !version.sections.length || version.sections.some(section => !section.questions.length)) throw new BadRequestException("A test must contain at least one non-empty section");
       const publishedAt = new Date();
-      await tx.$transaction([
-        tx.testVersion.update({ where: { id: version.id }, data: { publishedAt } }),
-        tx.test.update({ where: { id: test.id }, data: { status: TestStatus.PUBLISHED, currentVersion: version.version } }),
-      ]);
+      await tx.testVersion.update({ where: { id: version.id }, data: { publishedAt } });
+      await tx.test.update({ where: { id: test.id }, data: { status: TestStatus.PUBLISHED, currentVersion: version.version } });
       return { id: test.id, status: TestStatus.PUBLISHED, version: version.version, publishedAt };
     });
   }
