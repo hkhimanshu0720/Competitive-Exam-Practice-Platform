@@ -37,6 +37,7 @@ export class AttemptsService {
           AND: [{ OR: [{ startsAt: null }, { startsAt: { lte: now } }] }, { OR: [{ endsAt: null }, { endsAt: { gt: now } }] }] },
         select: { id: true },
       }),
+      organizationId,
     );
     if (!assignment) throw new NotFoundException("Active test assignment not found");
     return this.startAssigned(assignment.id, organizationId, userId);
@@ -61,7 +62,7 @@ export class AttemptsService {
           data: { assignmentId, testVersionId: assignment.testVersionId, userId, expiresAt: new Date(now.getTime() + assignment.testVersion.durationSecs * 1000) },
           select: { id: true },
         });
-      });
+      }, organizationId);
       attemptId = created.id;
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2034") {
@@ -84,7 +85,7 @@ export class AttemptsService {
     }
     if (!resolvedOrganizationId) {
       // Standalone practice attempts have no organization tenant.
-      return this.getAttemptData(this.prisma, attemptId, userId, resolvedOrganizationId);
+      return this.prisma.withUserContext(userId, tx => this.getAttemptData(tx, attemptId, userId, resolvedOrganizationId));
     }
     return this.prisma.withUserContext(userId, tx =>
       this.getAttemptData(tx, attemptId, userId, resolvedOrganizationId),
