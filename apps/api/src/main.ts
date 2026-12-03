@@ -1,6 +1,7 @@
 import { ValidationPipe } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { NestFactory } from "@nestjs/core";
+import type { NextFunction, Request, Response } from "express";
 import { AppModule } from "./app.module";
 
 async function bootstrap(): Promise<void> {
@@ -17,7 +18,7 @@ async function bootstrap(): Promise<void> {
   // Browsers attach Origin to cross-origin state-changing requests. Reject
   // untrusted origins before controllers can process cookie-authenticated actions.
   const allowedOriginSet = new Set(allowedOrigins);
-  app.use((request: { method: string; headers: { origin?: string } }, response: { status: (code: number) => { json: (body: unknown) => void } }, next: () => void) => {
+  app.use((request: Request, response: Response, next: NextFunction) => {
     const isStateChanging = ["POST", "PUT", "PATCH", "DELETE"].includes(request.method.toUpperCase());
     const origin = request.headers.origin;
     if (isStateChanging && origin && !allowedOriginSet.has(origin)) {
