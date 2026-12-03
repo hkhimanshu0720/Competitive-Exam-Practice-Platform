@@ -37,6 +37,7 @@ describeIfDatabase("PostgreSQL row-level security integration", () => {
 
   afterAll(async () => {
     if (app) await app.$disconnect();
+    await admin.$executeRawUnsafe(`REVOKE CONNECT ON DATABASE ${(new URL(databaseUrl!)).pathname.slice(1)} FROM ${roleName}`);
     await admin.$executeRawUnsafe(`DROP ROLE IF EXISTS ${roleName}`);
     await admin.$disconnect();
   });
