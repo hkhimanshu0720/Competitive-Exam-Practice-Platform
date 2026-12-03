@@ -9,14 +9,21 @@ export class JwtAuthGuard implements CanActivate {
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest();
     const authorization = request.headers?.authorization as string | undefined;
-    const [scheme, token] = authorization?.split(" ") ?? [];
-    if (scheme !== "Bearer" || !token) throw new UnauthorizedException("Bearer access token required");
+    const [scheme, bearerToken] = authorization?.split(" ") ?? [];
+    const cookieHeader = request.headers?.cookie as string | undefined;
+    const accessCookie = cookieHeader
+      ?.split(";")
+      .map((part: string) => part.trim())
+      .find((part: string) => part.startsWith("pp_access="))
+      ?.slice("pp_access=".length);
+    const token = scheme === "Bearer" && bearerToken ? bearerToken : accessCookie ? decodeURIComponent(accessCookie) : undefined;
+    if (!token) throw new UnauthorizedException("Authentication required");
     try {
       const payload = await this.jwt.verifyAsync(token, { secret: this.config.getOrThrow<string>("JWT_ACCESS_SECRET") });
       request.user = { id: payload.sub, email: payload.email };
       return true;
     } catch {
-      throw new UnauthorizedException("Access token is invalid or expired");
+      throw new UnauthorizedException("Access session is invalid or expired");
     }
   }
 }

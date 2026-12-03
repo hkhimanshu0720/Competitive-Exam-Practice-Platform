@@ -24,6 +24,9 @@ export class AttemptsService {
     let attemptId: string;
     try {
       const created = await this.prisma.$transaction(async tx => {
+        // Serialize attempt creation per assignment so concurrent requests cannot
+        // both pass the max-attempts count before either inserts its attempt.
+        await tx.$queryRaw`SELECT "id" FROM "TestAssignment" WHERE "id" = ${assignmentId} AND "organizationId" = ${organizationId} FOR UPDATE`;
         const assignment = await tx.testAssignment.findFirst({
           where: { id: assignmentId, organizationId, recipients: { some: { userId } },
             AND: [{ OR: [{ startsAt: null }, { startsAt: { lte: now } }] }, { OR: [{ endsAt: null }, { endsAt: { gt: now } }] }] },
@@ -48,7 +51,7 @@ export class AttemptsService {
     return this.getAttempt(attemptId, userId);
   }
 
-  async getAttempt(attemptId: string, userId: string) {
+  async getAttempt(attemptId: string, userId: string): Promise<any> {
     const attempt = await this.prisma.testAttempt.findFirst({ where: { id: attemptId, userId }, include: { testVersion: { include: { test: true, sections: { orderBy: { position: "asc" }, include: { questions: { orderBy: { position: "asc" } } } } } }, answers: true } });
     if (!attempt) throw new NotFoundException("Attempt not found");
     if (attempt.status === AttemptStatus.IN_PROGRESS && attempt.expiresAt <= new Date()) { await this.finalize(attempt.id, userId, true); return this.getAttempt(attemptId, userId); }
@@ -72,24 +75,31 @@ export class AttemptsService {
   }
 
   async save(attemptId: string, userId: string, dto: SaveAnswerDto) {
-    const attempt = await this.prisma.testAttempt.findFirst({ where: { id: attemptId, userId }, select: { id: true, status: true, expiresAt: true, testVersionId: true } });
-    if (!attempt) throw new NotFoundException("Attempt not found");
-    if (attempt.status !== AttemptStatus.IN_PROGRESS) throw new ConflictException("This attempt is already closed");
-    if (attempt.expiresAt <= new Date()) { await this.finalize(attemptId, userId, true); throw new ConflictException("The test time has expired"); }
-    const question = await this.prisma.testQuestion.findFirst({ where: { id: dto.testQuestionId, section: { testVersionId: attempt.testVersionId } }, select: { id: true } });
-    if (!question) throw new BadRequestException("Question does not belong to this attempt");
-    return this.prisma.attemptAnswer.upsert({
-      where: { attemptId_testQuestionId: { attemptId, testQuestionId: dto.testQuestionId } },
-      create: { attemptId, testQuestionId: dto.testQuestionId, response: dto.response as Prisma.InputJsonValue | undefined },
-      update: { response: dto.response as Prisma.InputJsonValue | undefined, savedAt: new Date() },
-      select: { id: true, testQuestionId: true, savedAt: true },
-    });
+    return this.prisma.$transaction(async tx => {
+      // Serialize answer writes with finalization so no answer can be saved
+      // after the attempt has been evaluated.
+      await tx.$queryRaw`SELECT "id" FROM "TestAttempt" WHERE "id" = ${attemptId} AND "userId" = ${userId} FOR UPDATE`;
+      const attempt = await tx.testAttempt.findFirst({ where: { id: attemptId, userId }, select: { id: true, status: true, expiresAt: true, testVersionId: true } });
+      if (!attempt) throw new NotFoundException("Attempt not found");
+      if (attempt.status !== AttemptStatus.IN_PROGRESS) throw new ConflictException("This attempt is already closed");
+      if (attempt.expiresAt <= new Date()) throw new ConflictException("The test time has expired");
+      const question = await tx.testQuestion.findFirst({ where: { id: dto.testQuestionId, section: { testVersionId: attempt.testVersionId } }, select: { id: true } });
+      if (!question) throw new BadRequestException("Question does not belong to this attempt");
+      return tx.attemptAnswer.upsert({
+        where: { attemptId_testQuestionId: { attemptId, testQuestionId: dto.testQuestionId } },
+        create: { attemptId, testQuestionId: dto.testQuestionId, response: dto.response as Prisma.InputJsonValue | undefined },
+        update: { response: dto.response as Prisma.InputJsonValue | undefined, savedAt: new Date() },
+        select: { id: true, testQuestionId: true, savedAt: true },
+      });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   }
 
   async submit(attemptId: string, userId: string) { return this.finalize(attemptId, userId, false); }
 
   private async finalize(attemptId: string, userId: string, expired: boolean) {
     return this.prisma.$transaction(async tx => {
+      // Lock the attempt row to coordinate submission with in-flight answer saves.
+      await tx.$queryRaw`SELECT "id" FROM "TestAttempt" WHERE "id" = ${attemptId} AND "userId" = ${userId} FOR UPDATE`;
       const attempt = await tx.testAttempt.findFirst({ where: { id: attemptId, userId }, include: { testVersion: { include: { sections: { include: { questions: true } } } }, answers: true } });
       if (!attempt) throw new NotFoundException("Attempt not found");
       if (attempt.status !== AttemptStatus.IN_PROGRESS) return { id: attempt.id, status: attempt.status, score: attempt.score };

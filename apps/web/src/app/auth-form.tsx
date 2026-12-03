@@ -4,7 +4,7 @@ import Link from "next/link";
 import { FormEvent, useState } from "react";
 import { apiRequest, saveSession } from "@/lib/api";
 
-type Session = { accessToken: string; refreshToken: string; user: { firstName: string; email: string } };
+type Session = { user: { firstName: string; email: string } };
 
 export default function AuthForm({ mode }: { mode: "sign-in" | "sign-up" }) {
   const [busy, setBusy] = useState(false);

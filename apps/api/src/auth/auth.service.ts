@@ -39,7 +39,12 @@ export class AuthService {
     }
     const nextToken = randomBytes(48).toString("base64url");
     const nextExpiry = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
-    await this.prisma.authSession.update({ where: { id: session.id }, data: { refreshTokenHash: hashToken(nextToken), expiresAt: nextExpiry } });
+    // Compare-and-swap the stored hash so a refresh token can only be rotated once.
+    const rotated = await this.prisma.authSession.updateMany({
+      where: { id: session.id, refreshTokenHash: tokenHash, revokedAt: null, expiresAt: { gt: new Date() } },
+      data: { refreshTokenHash: hashToken(nextToken), expiresAt: nextExpiry },
+    });
+    if (rotated.count !== 1) throw new UnauthorizedException("Refresh token has already been used or revoked");
     const accessToken = await this.signAccessToken(session.user.id, session.user.email);
     return { accessToken, refreshToken: nextToken, tokenType: "Bearer", expiresIn: 900 };
   }
