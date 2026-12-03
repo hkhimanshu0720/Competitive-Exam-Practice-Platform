@@ -22,14 +22,15 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
   withOrganizationContext<T>(
     organizationId: string,
     work: (tx: Prisma.TransactionClient) => Promise<T>,
+    options?: { isolationLevel?: Prisma.TransactionIsolationLevel },
   ): Promise<T> {
     if (!organizationId || organizationId.trim() !== organizationId) {
       throw new Error("A valid organization ID is required");
     }
 
     return this.$transaction(async (tx) => {
-      return tx.$executeRaw`SELECT set_config('app.current_organization_id', ${organizationId}, true)`
-        .then(() => work(tx));
-    });
+      await tx.$executeRaw`SELECT set_config('app.current_organization_id', ${organizationId}, true)`;
+      return work(tx);
+    }, options);
   }
 }
