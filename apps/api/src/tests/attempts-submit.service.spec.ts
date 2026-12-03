@@ -30,6 +30,7 @@ describe("AttemptsService.submit", () => {
     expect(tx.testAttempt.updateMany).not.toHaveBeenCalled();
     expect(tx.questionVersion.findMany).not.toHaveBeenCalled();
     expect(tx.attemptAnswer.update).not.toHaveBeenCalled();
+    expect(tx.$queryRaw).toHaveBeenCalled();
     expect(tx.testAttempt.findFirst).toHaveBeenCalledWith(expect.objectContaining({
       where: { id: "attempt-1", userId: "student-1" }
     }));
