@@ -23,7 +23,9 @@ describe("AttemptsService expiration handling", () => {
     };
     const prisma = {
       testAttempt: { findFirst: jest.fn()
+        .mockResolvedValueOnce({ id: "attempt-expired", assignment: null })
         .mockResolvedValueOnce(activeAttempt)
+        .mockResolvedValueOnce({ id: "attempt-expired", assignment: null })
         .mockResolvedValueOnce(evaluatedAttempt) },
       questionVersion: { findMany: jest.fn().mockResolvedValue([]) },
       question: { findMany: jest.fn().mockResolvedValue([]) }
@@ -38,7 +40,7 @@ describe("AttemptsService expiration handling", () => {
     const result = await service.getAttempt("attempt-expired", "student-1");
 
     expect(finalize).toHaveBeenCalledWith("attempt-expired", "student-1", true, undefined);
-    expect(prisma.testAttempt.findFirst).toHaveBeenCalledTimes(2);
+    expect(prisma.testAttempt.findFirst).toHaveBeenCalledTimes(4);
     expect(result.status).toBe(AttemptStatus.EXPIRED);
   });
 });
