@@ -16,22 +16,22 @@ export class AttemptsService {
   ): Promise<T> {
     // Resolve tenant ownership from the persisted attempt relationship on every
     // request. The organization header is a selector, never proof of ownership.
-    const scope = await this.prisma.testAttempt.findFirst({
+    const scope = await this.prisma.withUserContext(userId, tx => tx.testAttempt.findFirst({
       where: { id: attemptId, userId },
       select: { id: true, assignment: { select: { organizationId: true } } },
-    });
+    }));
     if (!scope) throw new NotFoundException("Attempt not found");
     const organizationId = scope.assignment?.organizationId ?? undefined;
     if (trustedOrganizationId && organizationId !== trustedOrganizationId) {
       throw new NotFoundException("Attempt not found");
     }
-    if (organizationId) return this.prisma.withOrganizationContext(organizationId, work, options);
-    return this.prisma.$transaction(work, options);
+    if (organizationId) return this.prisma.withUserContext(userId, work, organizationId, options);
+    return this.prisma.withUserContext(userId, work, undefined, options);
   }
 
   async start(testId: string, organizationId: string, userId: string) {
     const now = new Date();
-    const assignment = await this.prisma.withOrganizationContext(organizationId, tx =>
+    const assignment = await this.prisma.withUserContext(userId, tx =>
       tx.testAssignment.findFirst({
         where: { organizationId, recipients: { some: { userId } }, testVersion: { test: { id: testId } },
           AND: [{ OR: [{ startsAt: null }, { startsAt: { lte: now } }] }, { OR: [{ endsAt: null }, { endsAt: { gt: now } }] }] },
@@ -46,7 +46,7 @@ export class AttemptsService {
     const now = new Date();
     let attemptId: string;
     try {
-      const created = await this.prisma.withOrganizationContext(organizationId, async tx => {
+      const created = await this.prisma.withUserContext(userId, async tx => {
         // Lock the tenant-owned assignment row before checking the attempt limit.
         await tx.$queryRaw`SELECT "id" FROM "TestAssignment" WHERE "id" = ${assignmentId} AND "organizationId" = ${organizationId} FOR UPDATE`;
         const assignment = await tx.testAssignment.findFirst({
@@ -73,10 +73,10 @@ export class AttemptsService {
   }
 
   async getAttempt(attemptId: string, userId: string, organizationId?: string): Promise<any> {
-    const scope = await this.prisma.testAttempt.findFirst({
+    const scope = await this.prisma.withUserContext(userId, tx => tx.testAttempt.findFirst({
       where: { id: attemptId, userId },
       select: { id: true, assignment: { select: { organizationId: true } } },
-    });
+    }));
     if (!scope) throw new NotFoundException("Attempt not found");
     const resolvedOrganizationId = scope.assignment?.organizationId ?? undefined;
     if (organizationId && organizationId !== resolvedOrganizationId) {
@@ -86,8 +86,9 @@ export class AttemptsService {
       // Standalone practice attempts have no organization tenant.
       return this.getAttemptData(this.prisma, attemptId, userId, resolvedOrganizationId);
     }
-    return this.prisma.withOrganizationContext(resolvedOrganizationId, tx =>
+    return this.prisma.withUserContext(userId, tx =>
       this.getAttemptData(tx, attemptId, userId, resolvedOrganizationId),
+      resolvedOrganizationId,
     );
   }
 
