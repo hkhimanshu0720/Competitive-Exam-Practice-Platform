@@ -34,8 +34,7 @@ describe("ResultsService", () => {
         })
       }
     };
-    prisma.withUserContext = jest.fn(async (_userId: string, work: (db: any) => Promise<unknown>, organizationId?: string) => work(prisma));
-    prisma.withUserContext = jest.fn(async (_userId: string, work: (db: any) => Promise<unknown>, organizationId?: string) => work(prisma));
+    prisma.withUserContext = jest.fn(async (_userId: string, work: (db: any) => Promise<unknown>) => work(prisma));
     const service = new ResultsService(prisma as any);
 
     const result = await service.result("attempt-1", "student-1");
@@ -56,6 +55,7 @@ describe("ResultsService", () => {
 
   it("does not release results for an in-progress or non-owned attempt", async () => {
     const prisma: any = { testAttempt: { findFirst: jest.fn().mockResolvedValue(null) } };
+    prisma.withUserContext = jest.fn(async (_userId: string, work: (db: any) => Promise<unknown>) => work(prisma));
     const service = new ResultsService(prisma as any);
 
     await expect(service.result("attempt-1", "different-student")).rejects.toBeInstanceOf(NotFoundException);
