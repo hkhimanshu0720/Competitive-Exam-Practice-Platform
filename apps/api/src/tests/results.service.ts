@@ -8,7 +8,7 @@ export class ResultsService {
 
   async result(attemptId: string, userId: string) {
     const scope = await this.prisma.testAttempt.findFirst({
-      where: { id: attemptId, userId },
+      where: { id: attemptId, userId, status: { in: [AttemptStatus.EVALUATED, AttemptStatus.EXPIRED, AttemptStatus.SUBMITTED] } },
       select: { id: true, assignment: { select: { organizationId: true } } },
     });
     if (!scope) throw new NotFoundException("Evaluated result not found");
