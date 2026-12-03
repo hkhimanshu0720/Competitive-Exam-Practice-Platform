@@ -21,6 +21,7 @@ describe("AttemptsService.submit", () => {
       testAttempt: { findFirst: jest.fn().mockResolvedValue({ id: "attempt-1", assignment: null }) },
       $transaction: jest.fn(async (callback: (client: typeof tx) => unknown) => callback(tx))
     };
+    (prisma as any).withUserContext = async (_userId: string, work: (db: any) => Promise<unknown>) => work(prisma);
     const service = new AttemptsService(prisma as any);
 
     const result = await service.submit("attempt-1", "student-1");
@@ -49,6 +50,7 @@ describe("AttemptsService.submit", () => {
       testAttempt: { findFirst: jest.fn().mockResolvedValue(null) },
       $transaction: jest.fn(async (callback: (client: typeof tx) => unknown) => callback(tx))
     };
+    (prisma as any).withUserContext = async (_userId: string, work: (db: any) => Promise<unknown>) => work(prisma);
     const service = new AttemptsService(prisma as any);
 
     await expect(service.submit("attempt-1", "different-student")).rejects.toThrow("Attempt not found");
