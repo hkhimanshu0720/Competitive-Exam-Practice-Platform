@@ -14,12 +14,17 @@ export class AttemptsService {
     options?: { isolationLevel?: Prisma.TransactionIsolationLevel },
     trustedOrganizationId?: string,
   ): Promise<T> {
-    const scope = trustedOrganizationId ? null : await this.prisma.testAttempt.findFirst({
+    // Resolve tenant ownership from the persisted attempt relationship on every
+    // request. The organization header is a selector, never proof of ownership.
+    const scope = await this.prisma.testAttempt.findFirst({
       where: { id: attemptId, userId },
       select: { id: true, assignment: { select: { organizationId: true } } },
     });
-    if (!trustedOrganizationId && !scope) throw new NotFoundException("Attempt not found");
-    const organizationId = trustedOrganizationId ?? scope?.assignment?.organizationId ?? undefined;
+    if (!scope) throw new NotFoundException("Attempt not found");
+    const organizationId = scope.assignment?.organizationId ?? undefined;
+    if (trustedOrganizationId && organizationId !== trustedOrganizationId) {
+      throw new NotFoundException("Attempt not found");
+    }
     if (organizationId) return this.prisma.withOrganizationContext(organizationId, work, options);
     return this.prisma.$transaction(work, options);
   }
@@ -68,12 +73,15 @@ export class AttemptsService {
   }
 
   async getAttempt(attemptId: string, userId: string, organizationId?: string): Promise<any> {
-    const scope = organizationId ? null : await this.prisma.testAttempt.findFirst({
+    const scope = await this.prisma.testAttempt.findFirst({
       where: { id: attemptId, userId },
       select: { id: true, assignment: { select: { organizationId: true } } },
     });
-    if (!organizationId && !scope) throw new NotFoundException("Attempt not found");
-    const resolvedOrganizationId = organizationId ?? scope?.assignment?.organizationId ?? undefined;
+    if (!scope) throw new NotFoundException("Attempt not found");
+    const resolvedOrganizationId = scope.assignment?.organizationId ?? undefined;
+    if (organizationId && organizationId !== resolvedOrganizationId) {
+      throw new NotFoundException("Attempt not found");
+    }
     if (!resolvedOrganizationId) {
       // Standalone practice attempts have no organization tenant.
       return this.getAttemptData(this.prisma, attemptId, userId, resolvedOrganizationId);
