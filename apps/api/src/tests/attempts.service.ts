@@ -64,7 +64,7 @@ export class AttemptsService {
       }
       throw error;
     }
-    return this.getAttempt(attemptId, userId);
+    return this.getAttempt(attemptId, userId, organizationId);
   }
 
   async getAttempt(attemptId: string, userId: string, organizationId?: string): Promise<any> {
@@ -76,21 +76,21 @@ export class AttemptsService {
     organizationId = organizationId ?? scope?.assignment?.organizationId;
     if (!organizationId) {
       // Standalone practice attempts have no organization tenant.
-      return this.getAttemptData(this.prisma, attemptId, userId);
+      return this.getAttemptData(this.prisma, attemptId, userId, organizationId);
     }
     return this.prisma.withOrganizationContext(organizationId, tx =>
-      this.getAttemptData(tx, attemptId, userId),
+      this.getAttemptData(tx, attemptId, userId, organizationId),
     );
   }
 
-  private async getAttemptData(db: any, attemptId: string, userId: string): Promise<any> {
+  private async getAttemptData(db: any, attemptId: string, userId: string, organizationId?: string): Promise<any> {
     const attempt = await db.testAttempt.findFirst({
       where: { id: attemptId, userId },
       include: { testVersion: { include: { test: true, sections: { orderBy: { position: "asc" }, include: { questions: { orderBy: { position: "asc" } } } } } }, answers: true },
     });
     if (!attempt) throw new NotFoundException("Attempt not found");
     if (attempt.status === AttemptStatus.IN_PROGRESS && attempt.expiresAt <= new Date()) {
-      await this.finalize(attempt.id, userId, true);
+      await this.finalize(attempt.id, userId, true, organizationId);
       return this.getAttempt(attemptId, userId);
     }
     const questionVersionIds = attempt.testVersion.sections.flatMap((section: any) => section.questions.map((q: any) => q.questionVersionId));
