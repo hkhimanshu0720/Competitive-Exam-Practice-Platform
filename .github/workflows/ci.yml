@@ -39,5 +39,8 @@ jobs:
       - name: Typecheck workspaces
         run: pnpm typecheck
 
+      - name: Run API unit tests
+        run: pnpm --filter @exam-platform/api test
+
       - name: Build workspaces
         run: pnpm build

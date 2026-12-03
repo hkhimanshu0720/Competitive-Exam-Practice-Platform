@@ -55,21 +55,23 @@ export class ResultsService {
   }
 
   async organizationOverview(organizationId: string) {
-    const attempts = await this.prisma.testAttempt.findMany({
-      where: { testVersion: { test: { organizationId } }, status: { in: [AttemptStatus.EVALUATED, AttemptStatus.EXPIRED, AttemptStatus.SUBMITTED] } },
-      include: { testVersion: { include: { test: true } } },
+    return this.prisma.withOrganizationContext(organizationId, async tx => {
+      const attempts = await tx.testAttempt.findMany({
+        where: { testVersion: { test: { organizationId } }, status: { in: [AttemptStatus.EVALUATED, AttemptStatus.EXPIRED, AttemptStatus.SUBMITTED] } },
+        include: { testVersion: { include: { test: true } } },
+      });
+      const scores = attempts.filter(a => a.score !== null);
+      const average = scores.length ? scores.reduce((sum, a) => sum + Number(a.score ?? 0) / Math.max(Number(a.testVersion.totalMarks), 1) * 100, 0) / scores.length : 0;
+      const byTest = new Map<string, { testTitle: string; attempts: number; averagePercentage: number; total: number }>();
+      for (const attempt of scores) {
+        const key = attempt.testVersion.testId;
+        const entry = byTest.get(key) ?? { testTitle: attempt.testVersion.test.title, attempts: 0, averagePercentage: 0, total: 0 };
+        entry.attempts++;
+        entry.total += Number(attempt.score ?? 0) / Math.max(Number(attempt.testVersion.totalMarks), 1) * 100;
+        entry.averagePercentage = Number((entry.total / entry.attempts).toFixed(2));
+        byTest.set(key, entry);
+      }
+      return { totalAttempts: attempts.length, evaluatedAttempts: scores.length, averagePercentage: Number(average.toFixed(2)), tests: [...byTest.values()] };
     });
-    const scores = attempts.filter(a => a.score !== null);
-    const average = scores.length ? scores.reduce((sum, a) => sum + Number(a.score ?? 0) / Math.max(Number(a.testVersion.totalMarks), 1) * 100, 0) / scores.length : 0;
-    const byTest = new Map<string, { testTitle: string; attempts: number; averagePercentage: number; total: number }>();
-    for (const attempt of scores) {
-      const key = attempt.testVersion.testId;
-      const entry = byTest.get(key) ?? { testTitle: attempt.testVersion.test.title, attempts: 0, averagePercentage: 0, total: 0 };
-      entry.attempts++;
-      entry.total += Number(attempt.score ?? 0) / Math.max(Number(attempt.testVersion.totalMarks), 1) * 100;
-      entry.averagePercentage = Number((entry.total / entry.attempts).toFixed(2));
-      byTest.set(key, entry);
-    }
-    return { totalAttempts: attempts.length, evaluatedAttempts: scores.length, averagePercentage: Number(average.toFixed(2)), tests: [...byTest.values()] };
   }
 }
