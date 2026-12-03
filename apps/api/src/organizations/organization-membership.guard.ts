@@ -12,10 +12,10 @@ export class OrganizationMembershipGuard implements CanActivate {
     if (!userId) throw new UnauthorizedException("Authentication required");
     if (!organizationId) throw new ForbiddenException("X-Organization-Id header is required");
 
-    const membership = await this.prisma.membership.findFirst({
+    const membership = await this.prisma.withUserContext(userId, tx => tx.membership.findFirst({
       where: { userId, organizationId, organization: { status: "ACTIVE" } },
       select: { id: true, role: true, organizationId: true },
-    });
+    }));
     if (!membership) throw new ForbiddenException("You are not a member of this organization");
     request.organization = { id: membership.organizationId, role: membership.role };
     return true;
