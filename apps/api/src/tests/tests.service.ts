@@ -59,7 +59,33 @@ export class TestsService {
   }
 
   listPublishedForStudents(organizationId: string) {
-    return this.prisma.withOrganizationContext(organizationId, tx => tx.test.findMany({ where: { organizationId, status: TestStatus.PUBLISHED }, orderBy: { updatedAt: "desc" }, select: { id: true, title: true, description: true, versions: { where: { publishedAt: { not: null } }, orderBy: { version: "desc" }, take: 1, select: { id: true, version: true, durationSecs: true, totalMarks: true, publishedAt: true, sections: { select: { id: true, title: true, _count: { select: { questions: true } } }, orderBy: { position: "asc" } } } } }));
+    return this.prisma.withOrganizationContext(organizationId, tx =>
+      tx.test.findMany({
+        where: { organizationId, status: TestStatus.PUBLISHED },
+        orderBy: { updatedAt: "desc" },
+        select: {
+          id: true,
+          title: true,
+          description: true,
+          versions: {
+            where: { publishedAt: { not: null } },
+            orderBy: { version: "desc" },
+            take: 1,
+            select: {
+              id: true,
+              version: true,
+              durationSecs: true,
+              totalMarks: true,
+              publishedAt: true,
+              sections: {
+                select: { id: true, title: true, _count: { select: { questions: true } } },
+                orderBy: { position: "asc" },
+              },
+            },
+          },
+        },
+      }),
+    );
   }
 
   list(organizationId: string) {
