@@ -25,6 +25,7 @@ describe("AttemptsService.save", () => {
       }
     };
     const prisma = {
+      testAttempt: { findFirst: jest.fn().mockResolvedValue({ id: "attempt-1", assignment: null }) },
       $transaction: jest.fn(async (callback: (client: typeof tx) => unknown) => callback(tx))
     };
     return { service: new AttemptsService(prisma as any), tx, prisma };
