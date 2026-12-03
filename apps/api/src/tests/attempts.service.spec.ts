@@ -11,7 +11,7 @@ describe("AttemptsService", () => {
           userId: "student-1",
           status: AttemptStatus.IN_PROGRESS,
           startedAt: new Date("2026-12-03T10:00:00.000Z"),
-          expiresAt: new Date("2026-12-03T11:00:00.000Z"),
+          expiresAt: new Date("2099-12-03T11:00:00.000Z"),
           submittedAt: null,
           evaluatedAt: null,
           score: null,
