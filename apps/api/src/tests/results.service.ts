@@ -13,7 +13,7 @@ export class ResultsService {
     }));
     if (!scope) throw new NotFoundException("Evaluated result not found");
     const organizationId = scope.assignment?.organizationId;
-    if (!organizationId) return this.resultData(this.prisma, attemptId, userId);
+    if (!organizationId) return this.prisma.withUserContext(userId, tx => this.resultData(tx, attemptId, userId));
     return this.prisma.withUserContext(userId, tx =>
       this.resultData(tx, attemptId, userId),
       organizationId,
