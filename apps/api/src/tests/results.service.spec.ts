@@ -7,7 +7,7 @@ describe("ResultsService", () => {
     const submittedAt = new Date("2026-12-03T10:30:00.000Z");
     const prisma = {
       testAttempt: {
-        findFirst: jest.fn().mockResolvedValue({
+        findFirst: jest.fn().mockResolvedValueOnce({ id: "attempt-1", assignment: null }).mockResolvedValueOnce({
           id: "attempt-1",
           userId: "student-1",
           status: AttemptStatus.EVALUATED,
@@ -38,12 +38,12 @@ describe("ResultsService", () => {
 
     const result = await service.result("attempt-1", "student-1");
 
-    expect(prisma.testAttempt.findFirst).toHaveBeenCalledWith(expect.objectContaining({
-      where: {
-        id: "attempt-1",
-        userId: "student-1",
-        status: { in: [AttemptStatus.EVALUATED, AttemptStatus.EXPIRED, AttemptStatus.SUBMITTED] }
-      }
+    expect(prisma.testAttempt.findFirst).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      where: { id: "attempt-1", userId: "student-1", status: { in: [AttemptStatus.EVALUATED, AttemptStatus.EXPIRED, AttemptStatus.SUBMITTED] } },
+      select: { id: true, assignment: { select: { organizationId: true } } }
+    }));
+    expect(prisma.testAttempt.findFirst).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      where: { id: "attempt-1", userId: "student-1", status: { in: [AttemptStatus.EVALUATED, AttemptStatus.EXPIRED, AttemptStatus.SUBMITTED] } }
     }));
     expect(result.percentage).toBe(100);
     expect(result.correct).toBe(1);
