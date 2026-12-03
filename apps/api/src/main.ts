@@ -13,6 +13,19 @@ async function bootstrap(): Promise<void> {
 
   app.setGlobalPrefix("api/v1");
   app.enableCors({ origin: allowedOrigins, credentials: true });
+
+  // Browsers attach Origin to cross-origin state-changing requests. Reject
+  // untrusted origins before controllers can process cookie-authenticated actions.
+  const allowedOriginSet = new Set(allowedOrigins);
+  app.use((request: { method: string; headers: { origin?: string } }, response: { status: (code: number) => { json: (body: unknown) => void } }, next: () => void) => {
+    const isStateChanging = ["POST", "PUT", "PATCH", "DELETE"].includes(request.method.toUpperCase());
+    const origin = request.headers.origin;
+    if (isStateChanging && origin && !allowedOriginSet.has(origin)) {
+      response.status(403).json({ statusCode: 403, message: "Untrusted request origin" });
+      return;
+    }
+    next();
+  });
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true,
