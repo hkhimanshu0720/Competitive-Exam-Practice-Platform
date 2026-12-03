@@ -5,7 +5,7 @@ import { ResultsService } from "./results.service";
 describe("ResultsService", () => {
   it("returns a result only for the owning student after evaluation", async () => {
     const submittedAt = new Date("2026-12-03T10:30:00.000Z");
-    const prisma = {
+    const prisma: any = {
       testAttempt: {
         findFirst: jest.fn().mockResolvedValueOnce({ id: "attempt-1", assignment: null }).mockResolvedValueOnce({
           id: "attempt-1",
@@ -55,7 +55,7 @@ describe("ResultsService", () => {
   });
 
   it("does not release results for an in-progress or non-owned attempt", async () => {
-    const prisma = { testAttempt: { findFirst: jest.fn().mockResolvedValue(null) } };
+    const prisma: any = { testAttempt: { findFirst: jest.fn().mockResolvedValue(null) } };
     const service = new ResultsService(prisma as any);
 
     await expect(service.result("attempt-1", "different-student")).rejects.toBeInstanceOf(NotFoundException);
@@ -78,7 +78,7 @@ describe("ResultsService", () => {
       testVersion: { totalMarks: 10, test: { title: "Practice Mock" } },
     }];
     const tx = { testAttempt: { findMany: jest.fn().mockResolvedValue(tenantAttempts) } };
-    const prisma = {
+    const prisma: any = {
       testAttempt: { findMany: jest.fn()
         .mockResolvedValueOnce([
           { id: "tenant-attempt", status: AttemptStatus.EVALUATED, assignment: { organizationId: "org-1" } },
@@ -104,7 +104,7 @@ describe("ResultsService", () => {
       testVersion: { totalMarks: 10, test: { title: "Institute Mock" } },
     }];
     const tx = { testAttempt: { findMany: jest.fn().mockResolvedValue(tenantAttempts) } };
-    const prisma = {
+    const prisma: any = {
       testAttempt: { findMany: jest.fn()
         .mockResolvedValueOnce([{ id: "tenant-attempt", status: AttemptStatus.EVALUATED, assignment: { organizationId: "org-1" } }]) },
       withOrganizationContext: jest.fn(async (_org: string, work: (db: typeof tx) => Promise<unknown>) => work(tx)),
