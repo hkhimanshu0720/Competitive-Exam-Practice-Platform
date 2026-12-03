@@ -26,6 +26,7 @@ describe("AttemptsService.save", () => {
     };
     const prisma = {
       testAttempt: { findFirst: jest.fn().mockResolvedValue({ id: "attempt-1", assignment: null }) },
+      withUserContext: jest.fn(async (_userId: string, work: (client: typeof tx) => unknown) => work(tx)),
       $transaction: jest.fn(async (callback: (client: typeof tx) => unknown) => callback(tx))
     };
     return { service: new AttemptsService(prisma as any), tx, prisma };
@@ -104,7 +105,7 @@ describe("AttemptsService.save", () => {
           assignment: { organizationId: "org-owner" }
         })
       },
-      withOrganizationContext: jest.fn(async (_organizationId: string, work: (client: typeof tx) => unknown) => work(tx)),
+      withUserContext: jest.fn(async (_userId: string, work: (client: typeof tx) => unknown) => work({ testAttempt: prisma.testAttempt } as any)),
       $transaction: jest.fn()
     };
     const service = new AttemptsService(prisma as any);
@@ -114,7 +115,7 @@ describe("AttemptsService.save", () => {
       response: { value: "42" }
     }, "org-attacker")).rejects.toBeInstanceOf((await import("@nestjs/common")).NotFoundException);
 
-    expect(prisma.withOrganizationContext).not.toHaveBeenCalled();
+    expect(prisma.withUserContext).toHaveBeenCalledTimes(1);
     expect(prisma.$transaction).not.toHaveBeenCalled();
     expect(tx.testAttempt.findFirst).not.toHaveBeenCalled();
   });
