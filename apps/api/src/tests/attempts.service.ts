@@ -67,28 +67,32 @@ export class AttemptsService {
   }
 
   private async getAttemptData(db: any, attemptId: string, userId: string): Promise<any> {
-      const attempt = await this.prisma.testAttempt.findFirst({ where: { id: attemptId, userId }, include: { testVersion: { include: { test: true, sections: { orderBy: { position: "asc" }, include: { questions: { orderBy: { position: "asc" } } } } } }, answers: true } });
-      if (!attempt) throw new NotFoundException("Attempt not found");
-      if (attempt.status === AttemptStatus.IN_PROGRESS && attempt.expiresAt <= new Date()) { await this.finalize(attempt.id, userId, true); return this.getAttempt(attemptId, userId); }
-      const questionVersionIds = attempt.testVersion.sections.flatMap(section => section.questions.map(q => q.questionVersionId));
-      const [versions, questionTypes] = await Promise.all([
-        this.prisma.questionVersion.findMany({ where: { id: { in: questionVersionIds } }, select: { id: true, stem: true, options: true } }),
-        this.prisma.question.findMany({ where: { id: { in: attempt.testVersion.sections.flatMap(section => section.questions.map(q => q.questionId)) } }, select: { id: true, type: true } }),
-      ]);
-      const typeMap = new Map(questionTypes.map(q => [q.id, q.type]));
-      const versionMap = new Map(versions.map(v => [v.id, v]));
-      const answerMap = new Map(attempt.answers.map(answer => [answer.testQuestionId, answer.response]));
-      return {
-        id: attempt.id, status: attempt.status, startedAt: attempt.startedAt, expiresAt: attempt.expiresAt, submittedAt: attempt.submittedAt, evaluatedAt: attempt.evaluatedAt, score: attempt.score, serverTime: new Date(),
-        test: { title: attempt.testVersion.test.title, durationSecs: attempt.testVersion.durationSecs,
-          sections: attempt.testVersion.sections.map(section => ({ id: section.id, title: section.title, questions: section.questions.map(q => {
-            const content = versionMap.get(q.questionVersionId);
-            return { id: q.id, questionType: typeMap.get(q.questionId) ?? "MCQ_SINGLE", position: q.position, marks: q.marks, negativeMarks: q.negativeMarks, stem: content?.stem ?? null, options: content?.options ?? null };
-          }) })) },
-        answers: Object.fromEntries(answerMap),
-      };
-  }
-
+    const attempt = await db.testAttempt.findFirst({
+      where: { id: attemptId, userId },
+      include: { testVersion: { include: { test: true, sections: { orderBy: { position: "asc" }, include: { questions: { orderBy: { position: "asc" } } } } } }, answers: true },
+    });
+    if (!attempt) throw new NotFoundException("Attempt not found");
+    if (attempt.status === AttemptStatus.IN_PROGRESS && attempt.expiresAt <= new Date()) {
+      await this.finalize(attempt.id, userId, true);
+      return this.getAttempt(attemptId, userId);
+    }
+    const questionVersionIds = attempt.testVersion.sections.flatMap((section: any) => section.questions.map((q: any) => q.questionVersionId));
+    const [versions, questionTypes] = await Promise.all([
+      db.questionVersion.findMany({ where: { id: { in: questionVersionIds } }, select: { id: true, stem: true, options: true } }),
+      db.question.findMany({ where: { id: { in: attempt.testVersion.sections.flatMap((section: any) => section.questions.map((q: any) => q.questionId)) } }, select: { id: true, type: true } }),
+    ]);
+    const typeMap = new Map(questionTypes.map((q: any) => [q.id, q.type]));
+    const versionMap = new Map(versions.map((v: any) => [v.id, v]));
+    const answerMap = new Map(attempt.answers.map((answer: any) => [answer.testQuestionId, answer.response]));
+    return {
+      id: attempt.id, status: attempt.status, startedAt: attempt.startedAt, expiresAt: attempt.expiresAt, submittedAt: attempt.submittedAt, evaluatedAt: attempt.evaluatedAt, score: attempt.score, serverTime: new Date(),
+      test: { title: attempt.testVersion.test.title, durationSecs: attempt.testVersion.durationSecs,
+        sections: attempt.testVersion.sections.map((section: any) => ({ id: section.id, title: section.title, questions: section.questions.map((q: any) => {
+          const content = versionMap.get(q.questionVersionId);
+          return { id: q.id, questionType: typeMap.get(q.questionId) ?? "MCQ_SINGLE", position: q.position, marks: q.marks, negativeMarks: q.negativeMarks, stem: content?.stem ?? null, options: content?.options ?? null };
+        }) })) },
+      answers: Object.fromEntries(answerMap),
+    };
   }
 
   async save(attemptId: string, userId: string, dto: SaveAnswerDto) {
