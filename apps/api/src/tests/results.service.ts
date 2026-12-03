@@ -7,15 +7,16 @@ export class ResultsService {
   constructor(private readonly prisma: PrismaService) {}
 
   async result(attemptId: string, userId: string) {
-    const scope = await this.prisma.testAttempt.findFirst({
+    const scope = await this.prisma.withUserContext(userId, tx => tx.testAttempt.findFirst({
       where: { id: attemptId, userId, status: { in: [AttemptStatus.EVALUATED, AttemptStatus.EXPIRED, AttemptStatus.SUBMITTED] } },
       select: { id: true, assignment: { select: { organizationId: true } } },
-    });
+    }));
     if (!scope) throw new NotFoundException("Evaluated result not found");
     const organizationId = scope.assignment?.organizationId;
     if (!organizationId) return this.resultData(this.prisma, attemptId, userId);
-    return this.prisma.withOrganizationContext(organizationId, tx =>
+    return this.prisma.withUserContext(userId, tx =>
       this.resultData(tx, attemptId, userId),
+      organizationId,
     );
   }
 
@@ -48,10 +49,10 @@ export class ResultsService {
   }
 
   private async studentAttemptData(userId: string) {
-    const scopes = await this.prisma.testAttempt.findMany({
+    const scopes = await this.prisma.withUserContext(userId, tx => tx.testAttempt.findMany({
       where: { userId, status: { in: [AttemptStatus.EVALUATED, AttemptStatus.EXPIRED, AttemptStatus.SUBMITTED, AttemptStatus.IN_PROGRESS] } },
       select: { id: true, status: true, assignment: { select: { organizationId: true } } },
-    });
+    }));
     const groups = new Map<string, string[]>();
     const standaloneIds: string[] = [];
     for (const scope of scopes) {
@@ -65,7 +66,7 @@ export class ResultsService {
         where: { id: { in: ids }, userId },
         include: { testVersion: { include: { test: true } } },
       });
-      return organizationId ? this.prisma.withOrganizationContext(organizationId, read) : read(this.prisma);
+      return this.prisma.withUserContext(userId, read, organizationId);
     };
     const batches = await Promise.all([
       readGroup(standaloneIds),
