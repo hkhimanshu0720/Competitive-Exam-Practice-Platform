@@ -18,6 +18,7 @@ describe("AttemptsService.submit", () => {
       attemptAnswer: { update: jest.fn() }
     };
     const prisma = {
+      testAttempt: { findFirst: jest.fn().mockResolvedValue({ id: "attempt-1", assignment: null }) },
       $transaction: jest.fn(async (callback: (client: typeof tx) => unknown) => callback(tx))
     };
     const service = new AttemptsService(prisma as any);
@@ -42,6 +43,7 @@ describe("AttemptsService.submit", () => {
       testAttempt: { findFirst: jest.fn().mockResolvedValue(null) }
     };
     const prisma = {
+      testAttempt: { findFirst: jest.fn().mockResolvedValue(null) },
       $transaction: jest.fn(async (callback: (client: typeof tx) => unknown) => callback(tx))
     };
     const service = new AttemptsService(prisma as any);
