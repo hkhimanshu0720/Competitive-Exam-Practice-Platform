@@ -19,7 +19,7 @@ export class AttemptsService {
       select: { id: true, assignment: { select: { organizationId: true } } },
     });
     if (!trustedOrganizationId && !scope) throw new NotFoundException("Attempt not found");
-    const organizationId = trustedOrganizationId ?? scope?.assignment?.organizationId;
+    const organizationId = trustedOrganizationId ?? scope?.assignment?.organizationId ?? undefined;
     if (organizationId) return this.prisma.withOrganizationContext(organizationId, work, options);
     return this.prisma.$transaction(work, options);
   }
@@ -99,7 +99,7 @@ export class AttemptsService {
       db.question.findMany({ where: { id: { in: attempt.testVersion.sections.flatMap((section: any) => section.questions.map((q: any) => q.questionId)) } }, select: { id: true, type: true } }),
     ]);
     const typeMap = new Map<string, string>(questionTypes.map((q: any) => [q.id, q.type]));
-    const versionMap = new Map<string, { stem: string; options: Prisma.JsonValue }>(versions.map((v: any) => [v.id, { stem: v.stem, options: v.options }]));
+    const versionMap = new Map<string, { stem: Prisma.JsonValue; options: Prisma.JsonValue }>(versions.map((v: any) => [v.id, { stem: v.stem, options: v.options }]));
     const answerMap = new Map(attempt.answers.map((answer: any) => [answer.testQuestionId, answer.response]));
     return {
       id: attempt.id, status: attempt.status, startedAt: attempt.startedAt, expiresAt: attempt.expiresAt, submittedAt: attempt.submittedAt, evaluatedAt: attempt.evaluatedAt, score: attempt.score, serverTime: new Date(),
