@@ -90,4 +90,33 @@ describe("AttemptsService.save", () => {
       update: expect.objectContaining({ response: { value: "42" } })
     }));
   });
+  it("rejects an attempt when the request organization differs from its persisted assignment", async () => {
+    const tx = {
+      $queryRaw: jest.fn(),
+      testAttempt: { findFirst: jest.fn() },
+      testQuestion: { findFirst: jest.fn() },
+      attemptAnswer: { deleteMany: jest.fn(), upsert: jest.fn() }
+    };
+    const prisma = {
+      testAttempt: {
+        findFirst: jest.fn().mockResolvedValue({
+          id: "attempt-1",
+          assignment: { organizationId: "org-owner" }
+        })
+      },
+      withOrganizationContext: jest.fn(async (_organizationId: string, work: (client: typeof tx) => unknown) => work(tx)),
+      $transaction: jest.fn()
+    };
+    const service = new AttemptsService(prisma as any);
+
+    await expect(service.save("attempt-1", "student-1", {
+      testQuestionId: "question-1",
+      response: { value: "42" }
+    }, "org-attacker")).rejects.toBeInstanceOf((await import("@nestjs/common")).NotFoundException);
+
+    expect(prisma.withOrganizationContext).not.toHaveBeenCalled();
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(tx.testAttempt.findFirst).not.toHaveBeenCalled();
+  });
+
 });
