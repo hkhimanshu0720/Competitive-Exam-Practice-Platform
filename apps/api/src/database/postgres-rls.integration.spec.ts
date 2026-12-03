@@ -103,7 +103,7 @@ describeIfDatabase("PostgreSQL row-level security integration", () => {
     const outside = await app.$queryRaw<Array<{ tenant: string | null }>>`
       SELECT current_setting('app.current_organization_id', true) AS tenant
     `;
-    expect(outside[0].tenant).toBeNull();
+    expect(outside[0].tenant).toBe("");
   });
 
 });
