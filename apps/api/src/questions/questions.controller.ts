@@ -20,11 +20,15 @@ export class QuestionsController {
   }
 
   @Get()
+  @UseGuards(OrganizationRoleGuard)
+  @OrganizationRoles(MembershipRole.INSTITUTE_ADMIN, MembershipRole.FACULTY)
   list(@Req() req: { organization: { id: string } }) {
     return this.questions.listOrganizationQuestions(req.organization.id);
   }
 
   @Post(":id/submit-review")
+  @UseGuards(OrganizationRoleGuard)
+  @OrganizationRoles(MembershipRole.INSTITUTE_ADMIN, MembershipRole.FACULTY)
   submit(@Param("id") id: string, @Req() req: { user: { id: string }; organization: { id: string } }) {
     return this.questions.submitForReview(id, req.organization.id, req.user.id);
   }
