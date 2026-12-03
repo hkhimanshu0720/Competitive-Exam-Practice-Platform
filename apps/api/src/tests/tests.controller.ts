@@ -19,7 +19,8 @@ export class TestsController {
   @Get("assigned") @UseGuards(OrganizationRoleGuard) @OrganizationRoles(MembershipRole.STUDENT)
   assigned(@Req() req: { user: { id: string }; organization: { id: string } }) { return this.tests.listAssignedToStudent(req.organization.id, req.user.id); }
 
-  @Get() list(@Req() req: { organization: { id: string } }) { return this.tests.list(req.organization.id); }
+  @Get() @UseGuards(OrganizationRoleGuard) @OrganizationRoles(MembershipRole.INSTITUTE_ADMIN, MembershipRole.FACULTY)
+  list(@Req() req: { organization: { id: string } }) { return this.tests.list(req.organization.id); }
 
   @Post(":id/assign") @UseGuards(OrganizationRoleGuard) @OrganizationRoles(MembershipRole.INSTITUTE_ADMIN, MembershipRole.FACULTY)
   assign(@Param("id") id: string, @Req() req: { user: { id: string }; organization: { id: string } }, @Body() dto: CreateTestAssignmentDto) {
