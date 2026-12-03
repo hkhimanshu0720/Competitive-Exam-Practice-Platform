@@ -7,6 +7,21 @@ import { SaveAnswerDto } from "./dto/save-answer.dto";
 export class AttemptsService {
   constructor(private readonly prisma: PrismaService) {}
 
+  private async withAttemptContext<T>(
+    attemptId: string,
+    userId: string,
+    work: (tx: Prisma.TransactionClient) => Promise<T>,
+  ): Promise<T> {
+    const scope = await this.prisma.testAttempt.findFirst({
+      where: { id: attemptId, userId },
+      select: { id: true, assignment: { select: { organizationId: true } } },
+    });
+    if (!scope) throw new NotFoundException("Attempt not found");
+    const organizationId = scope.assignment?.organizationId;
+    if (organizationId) return this.prisma.withOrganizationContext(organizationId, work);
+    return this.prisma.$transaction(work);
+  }
+
   async start(testId: string, organizationId: string, userId: string) {
     const now = new Date();
     const assignment = await this.prisma.withOrganizationContext(organizationId, tx =>
@@ -96,7 +111,7 @@ export class AttemptsService {
   }
 
   async save(attemptId: string, userId: string, dto: SaveAnswerDto) {
-    return this.prisma.$transaction(async tx => {
+    return this.withAttemptContext(attemptId, userId, async tx => {
       // Serialize answer writes with finalization so no answer can be saved
       // after the attempt has been evaluated.
       await tx.$queryRaw`SELECT "id" FROM "TestAttempt" WHERE "id" = ${attemptId} AND "userId" = ${userId} FOR UPDATE`;
@@ -125,7 +140,7 @@ export class AttemptsService {
         update: { response: response as Prisma.InputJsonValue, savedAt: new Date() },
         select: { id: true, testQuestionId: true, savedAt: true },
       });
-    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    });
   }
 
   async submit(attemptId: string, userId: string) { return this.finalize(attemptId, userId, false); }
