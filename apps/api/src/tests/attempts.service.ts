@@ -85,10 +85,23 @@ export class AttemptsService {
       if (attempt.expiresAt <= new Date()) throw new ConflictException("The test time has expired");
       const question = await tx.testQuestion.findFirst({ where: { id: dto.testQuestionId, section: { testVersionId: attempt.testVersionId } }, select: { id: true } });
       if (!question) throw new BadRequestException("Question does not belong to this attempt");
+      const response = dto.response as Prisma.InputJsonValue | undefined;
+      const responseObject = response && typeof response === "object" && !Array.isArray(response)
+        ? response as Record<string, unknown>
+        : null;
+      const isCleared = response == null
+        || (responseObject !== null && (
+          ("value" in responseObject && (responseObject.value === null || responseObject.value === ""))
+          || ("correctOptionIds" in responseObject && Array.isArray(responseObject.correctOptionIds) && responseObject.correctOptionIds.length === 0)
+        ));
+      if (isCleared) {
+        await tx.attemptAnswer.deleteMany({ where: { attemptId, testQuestionId: dto.testQuestionId } });
+        return { id: null, testQuestionId: dto.testQuestionId, savedAt: new Date(), cleared: true };
+      }
       return tx.attemptAnswer.upsert({
         where: { attemptId_testQuestionId: { attemptId, testQuestionId: dto.testQuestionId } },
-        create: { attemptId, testQuestionId: dto.testQuestionId, response: dto.response as Prisma.InputJsonValue | undefined },
-        update: { response: dto.response as Prisma.InputJsonValue | undefined, savedAt: new Date() },
+        create: { attemptId, testQuestionId: dto.testQuestionId, response: response as Prisma.InputJsonValue },
+        update: { response: response as Prisma.InputJsonValue, savedAt: new Date() },
         select: { id: true, testQuestionId: true, savedAt: true },
       });
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
