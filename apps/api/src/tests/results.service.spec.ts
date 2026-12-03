@@ -34,6 +34,8 @@ describe("ResultsService", () => {
         })
       }
     };
+    prisma.withUserContext = jest.fn(async (_userId: string, work: (db: any) => Promise<unknown>, organizationId?: string) => work(prisma));
+    prisma.withUserContext = jest.fn(async (_userId: string, work: (db: any) => Promise<unknown>, organizationId?: string) => work(prisma));
     const service = new ResultsService(prisma as any);
 
     const result = await service.result("attempt-1", "student-1");
@@ -85,11 +87,12 @@ describe("ResultsService", () => {
         .mockResolvedValueOnce(standaloneAttempts) },
       withOrganizationContext: jest.fn(async (_org: string, work: (db: typeof tx) => Promise<unknown>) => work(tx)),
     };
+    prisma.withUserContext = jest.fn(async (_userId: string, work: (db: any) => Promise<unknown>, organizationId?: string) => work(organizationId ? tx : prisma));
     const service = new ResultsService(prisma as any);
 
     const history = await service.history("student-1");
 
-    expect(prisma.withOrganizationContext).toHaveBeenCalledWith("org-1", expect.any(Function));
+    expect(prisma.withUserContext).toHaveBeenCalledWith("student-1", expect.any(Function), "org-1");
     expect(tx.testAttempt.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: ["tenant-attempt"] }, userId: "student-1" } }));
     expect(prisma.testAttempt.findMany).toHaveBeenNthCalledWith(2, expect.objectContaining({ where: { id: { in: ["practice-attempt"] }, userId: "student-1" } }));
     expect(history.map((item: any) => item.testTitle)).toEqual(["Institute Mock", "Practice Mock"]);
@@ -106,13 +109,14 @@ describe("ResultsService", () => {
         .mockResolvedValueOnce([{ id: "tenant-attempt", status: AttemptStatus.EVALUATED, assignment: { organizationId: "org-1" } }]) },
       withOrganizationContext: jest.fn(async (_org: string, work: (db: typeof tx) => Promise<unknown>) => work(tx)),
     };
+    prisma.withUserContext = jest.fn(async (_userId: string, work: (db: any) => Promise<unknown>, organizationId?: string) => work(organizationId ? tx : prisma));
     const service = new ResultsService(prisma as any);
 
     const dashboard = await service.studentDashboard("student-1");
 
     expect(dashboard).toEqual(expect.objectContaining({ completedTests: 1, activeAttempts: 0, averagePercentage: 80 }));
     expect(dashboard.recentResults[0].testTitle).toBe("Institute Mock");
-    expect(prisma.withOrganizationContext).toHaveBeenCalledWith("org-1", expect.any(Function));
+    expect(prisma.withUserContext).toHaveBeenCalledWith("student-1", expect.any(Function), "org-1");
   });
 
 });
