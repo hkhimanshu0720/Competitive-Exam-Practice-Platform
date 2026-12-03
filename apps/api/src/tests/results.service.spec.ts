@@ -65,4 +65,54 @@ describe("ResultsService", () => {
       })
     }));
   });
+
+  it("loads history through each attempt's verified tenant context", async () => {
+    const tenantAttempts = [{
+      id: "tenant-attempt", status: AttemptStatus.EVALUATED, score: 8, submittedAt: new Date("2026-12-03T12:00:00Z"),
+      testVersion: { totalMarks: 10, test: { title: "Institute Mock" } },
+    }];
+    const standaloneAttempts = [{
+      id: "practice-attempt", status: AttemptStatus.SUBMITTED, score: 6, submittedAt: new Date("2026-12-03T11:00:00Z"),
+      testVersion: { totalMarks: 10, test: { title: "Practice Mock" } },
+    }];
+    const tx = { testAttempt: { findMany: jest.fn().mockResolvedValue(tenantAttempts) } };
+    const prisma = {
+      testAttempt: { findMany: jest.fn()
+        .mockResolvedValueOnce([
+          { id: "tenant-attempt", status: AttemptStatus.EVALUATED, assignment: { organizationId: "org-1" } },
+          { id: "practice-attempt", status: AttemptStatus.SUBMITTED, assignment: null },
+        ])
+        .mockResolvedValueOnce(standaloneAttempts) },
+      withOrganizationContext: jest.fn(async (_org: string, work: (db: typeof tx) => Promise<unknown>) => work(tx)),
+    };
+    const service = new ResultsService(prisma as any);
+
+    const history = await service.history("student-1");
+
+    expect(prisma.withOrganizationContext).toHaveBeenCalledWith("org-1", expect.any(Function));
+    expect(tx.testAttempt.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: ["tenant-attempt"] }, userId: "student-1" } }));
+    expect(prisma.testAttempt.findMany).toHaveBeenNthCalledWith(2, expect.objectContaining({ where: { id: { in: ["practice-attempt"] }, userId: "student-1" } }));
+    expect(history.map((item: any) => item.testTitle)).toEqual(["Institute Mock", "Practice Mock"]);
+  });
+
+  it("builds the student dashboard from tenant-scoped and standalone attempts", async () => {
+    const tenantAttempts = [{
+      id: "tenant-attempt", status: AttemptStatus.EVALUATED, score: 8, startedAt: new Date("2026-12-03T10:00:00Z"), submittedAt: new Date("2026-12-03T10:10:00Z"),
+      testVersion: { totalMarks: 10, test: { title: "Institute Mock" } },
+    }];
+    const tx = { testAttempt: { findMany: jest.fn().mockResolvedValue(tenantAttempts) } };
+    const prisma = {
+      testAttempt: { findMany: jest.fn()
+        .mockResolvedValueOnce([{ id: "tenant-attempt", status: AttemptStatus.EVALUATED, assignment: { organizationId: "org-1" } }]) },
+      withOrganizationContext: jest.fn(async (_org: string, work: (db: typeof tx) => Promise<unknown>) => work(tx)),
+    };
+    const service = new ResultsService(prisma as any);
+
+    const dashboard = await service.studentDashboard("student-1");
+
+    expect(dashboard).toEqual(expect.objectContaining({ completedTests: 1, activeAttempts: 0, averagePercentage: 80 }));
+    expect(dashboard.recentResults[0].testTitle).toBe("Institute Mock");
+    expect(prisma.withOrganizationContext).toHaveBeenCalledWith("org-1", expect.any(Function));
+  });
+
 });
