@@ -24,7 +24,7 @@ describe("AttemptsService.save", () => {
         })
       }
     };
-    const prisma = {
+    const prisma: any = {
       testAttempt: { findFirst: jest.fn().mockResolvedValue({ id: "attempt-1", assignment: null }) },
       withUserContext: jest.fn(async (_userId: string, work: (client: typeof tx) => unknown) => work(tx)),
       $transaction: jest.fn(async (callback: (client: typeof tx) => unknown) => callback(tx))
@@ -98,7 +98,7 @@ describe("AttemptsService.save", () => {
       testQuestion: { findFirst: jest.fn() },
       attemptAnswer: { deleteMany: jest.fn(), upsert: jest.fn() }
     };
-    const prisma = {
+    const prisma: any = {
       testAttempt: {
         findFirst: jest.fn().mockResolvedValue({
           id: "attempt-1",
