@@ -4,18 +4,45 @@ const databaseUrl = process.env.DATABASE_URL;
 const describeIfDatabase = databaseUrl ? describe : describe.skip;
 
 describeIfDatabase("PostgreSQL row-level security integration", () => {
-  const prisma = new PrismaClient();
+  const admin = new PrismaClient();
+  const roleName = "exam_rls_test_app";
+  const rolePassword = "rls-test-only-password";
+  let app: PrismaClient;
 
   beforeAll(async () => {
-    await prisma.$connect();
+    await admin.$connect();
+    await admin.$executeRawUnsafe(`
+      DO $$
+      BEGIN
+        IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${roleName}') THEN
+          CREATE ROLE ${roleName} LOGIN PASSWORD '${rolePassword}' NOSUPERUSER NOBYPASSRLS;
+        END IF;
+      END
+      $$
+    `);
+    await admin.$executeRawUnsafe(`ALTER ROLE ${roleName} WITH LOGIN PASSWORD '${rolePassword}' NOSUPERUSER NOBYPASSRLS`);
+    await admin.$executeRawUnsafe(`
+      GRANT CONNECT ON DATABASE ${(new URL(databaseUrl!)).pathname.slice(1)} TO ${roleName}
+    `);
+    const appUrl = new URL(databaseUrl!);
+    appUrl.username = roleName;
+    appUrl.password = rolePassword;
+    app = new PrismaClient({ datasources: { db: { url: appUrl.toString() } } });
+    await app.$connect();
+    const roles = await app.$queryRaw<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>`
+      SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user
+    `;
+    expect(roles).toEqual([{ rolsuper: false, rolbypassrls: false }]);
   });
 
   afterAll(async () => {
-    await prisma.$disconnect();
+    if (app) await app.$disconnect();
+    await admin.$executeRawUnsafe(`DROP ROLE IF EXISTS ${roleName}`);
+    await admin.$disconnect();
   });
 
   it("isolates tenant reads and writes and denies access without tenant context", async () => {
-    await prisma.$transaction(async tx => {
+    await app.$transaction(async tx => {
       await tx.$executeRawUnsafe(`
         CREATE TEMP TABLE "tenant_rls_probe" (
           id text PRIMARY KEY,
@@ -33,11 +60,10 @@ describeIfDatabase("PostgreSQL row-level security integration", () => {
 
       await tx.$executeRaw`SELECT set_config('app.current_organization_id', 'org-a', true)`;
       await tx.$executeRaw`INSERT INTO "tenant_rls_probe" (id, organization_id, payload) VALUES ('a-1', 'org-a', 'A secret')`;
-
       await tx.$executeRaw`SELECT set_config('app.current_organization_id', 'org-b', true)`;
       await tx.$executeRaw`INSERT INTO "tenant_rls_probe" (id, organization_id, payload) VALUES ('b-1', 'org-b', 'B secret')`;
-
       await tx.$executeRaw`SELECT set_config('app.current_organization_id', 'org-a', true)`;
+
       const visibleToA = await tx.$queryRaw<Array<{ id: string; payload: string }>>`
         SELECT id, payload FROM "tenant_rls_probe" ORDER BY id
       `;
@@ -57,6 +83,9 @@ describeIfDatabase("PostgreSQL row-level security integration", () => {
         SELECT id FROM "tenant_rls_probe"
       `;
       expect(visibleWithoutTenant).toEqual([]);
+      await expect(tx.$executeRaw`
+        INSERT INTO "tenant_rls_probe" (id, organization_id, payload) VALUES ('no-tenant', 'org-a', 'blocked')
+      `).rejects.toThrow();
     });
   });
 });
