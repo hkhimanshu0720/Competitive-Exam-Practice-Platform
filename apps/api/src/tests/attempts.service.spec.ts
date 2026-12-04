@@ -57,6 +57,7 @@ describe("AttemptsService", () => {
 
   it("does not return an attempt belonging to another student", async () => {
     const prisma = { testAttempt: { findFirst: jest.fn().mockResolvedValue(null) } };
+    (prisma as any).withUserContext = async (_userId: string, work: (db: any) => Promise<unknown>) => work(prisma);
     const service = new AttemptsService(prisma as any);
 
     await expect(service.getAttempt("attempt-1", "different-student")).rejects.toBeInstanceOf(NotFoundException);
