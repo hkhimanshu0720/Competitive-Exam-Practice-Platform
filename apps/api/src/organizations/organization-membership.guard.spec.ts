@@ -8,7 +8,8 @@ describe("OrganizationMembershipGuard", () => {
 
   it("loads the active membership and attaches the trusted organization context", async () => {
     const membership = { id: "membership-1", role: "FACULTY", organizationId: "org-1" };
-    const prisma = { membership: { findFirst: jest.fn().mockResolvedValue(membership) } };
+    const prisma: any = { membership: { findFirst: jest.fn().mockResolvedValue(membership) } };
+    prisma.withUserContext = async (_userId: string, work: (db: any) => Promise<unknown>) => work(prisma);
     const guard = new OrganizationMembershipGuard(prisma as any);
     const request: any = { user: { id: "user-1" }, headers: { "x-organization-id": "org-1" } };
 
@@ -31,7 +32,8 @@ describe("OrganizationMembershipGuard", () => {
   });
 
   it("rejects users who do not belong to the requested organization", async () => {
-    const prisma = { membership: { findFirst: jest.fn().mockResolvedValue(null) } };
+    const prisma: any = { membership: { findFirst: jest.fn().mockResolvedValue(null) } };
+    prisma.withUserContext = async (_userId: string, work: (db: any) => Promise<unknown>) => work(prisma);
     const guard = new OrganizationMembershipGuard(prisma as any);
 
     await expect(guard.canActivate(makeContext({

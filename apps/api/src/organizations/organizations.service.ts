@@ -12,31 +12,35 @@ export class OrganizationsService {
     const slug = base + "-" + randomBytes(4).toString("hex");
     return this.prisma.$transaction(async (tx) => {
       const organization = await tx.organization.create({ data: { name: normalized, slug } });
+      await tx.$executeRaw`SELECT set_config('app.current_user_id', ${userId}, true)`;
+      await tx.$executeRaw`SELECT set_config('app.current_organization_id', ${organization.id}, true)`;
       await tx.membership.create({ data: { userId, organizationId: organization.id, role: "INSTITUTE_ADMIN" } });
       return { ...organization, role: "INSTITUTE_ADMIN" as const };
     });
   }
 
   listForUser(userId: string) {
-    return this.prisma.membership.findMany({
+    return this.prisma.withUserContext(userId, tx => tx.membership.findMany({
       where: { userId, organization: { status: "ACTIVE" } },
       select: { role: true, createdAt: true, organization: { select: { id: true, name: true, slug: true, status: true } } },
       orderBy: { createdAt: "asc" },
-    });
+    }));
   }
  
   async listMembers(organizationId: string, page = 1, pageSize = 20) {
     const safePage = Math.max(1, Math.floor(page) || 1);
     const safeSize = Math.min(100, Math.max(1, Math.floor(pageSize) || 20));
     const where = { organizationId, user: { status: "ACTIVE" as const } };
-    const [items, total] = await this.prisma.$transaction([
-      this.prisma.membership.findMany({
+    return this.prisma.withOrganizationContext(organizationId, async tx => {
+      const [items, total] = await Promise.all([
+      tx.membership.findMany({
         where, orderBy: [{ role: "asc" }, { createdAt: "desc" }],
         skip: (safePage - 1) * safeSize, take: safeSize,
         select: { id: true, role: true, createdAt: true, user: { select: { id: true, email: true, firstName: true, lastName: true, status: true } } },
       }),
-      this.prisma.membership.count({ where }),
-    ]);
-    return { items, page: safePage, pageSize: safeSize, total, totalPages: Math.ceil(total / safeSize) };
+      tx.membership.count({ where }),
+      ]);
+      return { items, page: safePage, pageSize: safeSize, total, totalPages: Math.ceil(total / safeSize) };
+    });
   }
 }

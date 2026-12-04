@@ -5,6 +5,11 @@ import { OrganizationMembershipGuard } from "../organizations/organization-membe
 import { OrganizationRoleGuard } from "../organizations/organization-role.guard";
 import { OrganizationRoles } from "../organizations/organization-roles.decorator";
 import { SaveAnswerDto } from "./dto/save-answer.dto";
+
+interface AuthenticatedStudentRequest {
+  user: { id: string };
+  organization: { id: string; role: MembershipRole };
+}
 import { AttemptsService } from "./attempts.service";
 
 @Controller("tests")
@@ -12,9 +17,9 @@ import { AttemptsService } from "./attempts.service";
 @OrganizationRoles(MembershipRole.STUDENT)
 export class AttemptsController {
   constructor(private readonly attempts: AttemptsService) {}
-  @Post("assignments/:assignmentId/start") startAssigned(@Param("assignmentId") id: string, @Req() req: { user: { id: string }; organization: { id: string } }) { return this.attempts.startAssigned(id, req.organization.id, req.user.id); }
-  @Post(":testId/attempts") start(@Param("testId") testId: string, @Req() req: { user: { id: string }; organization: { id: string } }) { return this.attempts.start(testId, req.organization.id, req.user.id); }
-  @Get("attempts/:attemptId") get(@Param("attemptId") id: string, @Req() req: { user: { id: string } }) { return this.attempts.getAttempt(id, req.user.id, req.organization.id); }
-  @Post("attempts/:attemptId/answers") save(@Param("attemptId") id: string, @Req() req: { user: { id: string } }, @Body() dto: SaveAnswerDto) { return this.attempts.save(id, req.user.id, dto, req.organization.id); }
-  @Post("attempts/:attemptId/submit") submit(@Param("attemptId") id: string, @Req() req: { user: { id: string } }) { return this.attempts.submit(id, req.user.id, req.organization.id); }
+  @Post("assignments/:assignmentId/start") startAssigned(@Param("assignmentId") id: string, @Req() req: AuthenticatedStudentRequest) { return this.attempts.startAssigned(id, req.organization.id, req.user.id); }
+  @Post(":testId/attempts") start(@Param("testId") testId: string, @Req() req: AuthenticatedStudentRequest) { return this.attempts.start(testId, req.organization.id, req.user.id); }
+  @Get("attempts/:attemptId") get(@Param("attemptId") id: string, @Req() req: AuthenticatedStudentRequest) { return this.attempts.getAttempt(id, req.user.id, req.organization.id); }
+  @Post("attempts/:attemptId/answers") save(@Param("attemptId") id: string, @Req() req: AuthenticatedStudentRequest, @Body() dto: SaveAnswerDto) { return this.attempts.save(id, req.user.id, dto, req.organization.id); }
+  @Post("attempts/:attemptId/submit") submit(@Param("attemptId") id: string, @Req() req: AuthenticatedStudentRequest) { return this.attempts.submit(id, req.user.id, req.organization.id); }
 }

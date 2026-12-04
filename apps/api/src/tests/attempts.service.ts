@@ -14,24 +14,30 @@ export class AttemptsService {
     options?: { isolationLevel?: Prisma.TransactionIsolationLevel },
     trustedOrganizationId?: string,
   ): Promise<T> {
-    const scope = trustedOrganizationId ? null : await this.prisma.testAttempt.findFirst({
+    // Resolve tenant ownership from the persisted attempt relationship on every
+    // request. The organization header is a selector, never proof of ownership.
+    const scope = await this.prisma.withUserContext(userId, tx => tx.testAttempt.findFirst({
       where: { id: attemptId, userId },
       select: { id: true, assignment: { select: { organizationId: true } } },
-    });
-    if (!trustedOrganizationId && !scope) throw new NotFoundException("Attempt not found");
-    const organizationId = trustedOrganizationId ?? scope?.assignment?.organizationId;
-    if (organizationId) return this.prisma.withOrganizationContext(organizationId, work, options);
-    return this.prisma.$transaction(work, options);
+    }));
+    if (!scope) throw new NotFoundException("Attempt not found");
+    const organizationId = scope.assignment?.organizationId ?? undefined;
+    if (trustedOrganizationId && organizationId !== trustedOrganizationId) {
+      throw new NotFoundException("Attempt not found");
+    }
+    if (organizationId) return this.prisma.withUserContext(userId, work, organizationId, options);
+    return this.prisma.withUserContext(userId, work, undefined, options);
   }
 
   async start(testId: string, organizationId: string, userId: string) {
     const now = new Date();
-    const assignment = await this.prisma.withOrganizationContext(organizationId, tx =>
+    const assignment = await this.prisma.withUserContext(userId, tx =>
       tx.testAssignment.findFirst({
         where: { organizationId, recipients: { some: { userId } }, testVersion: { test: { id: testId } },
           AND: [{ OR: [{ startsAt: null }, { startsAt: { lte: now } }] }, { OR: [{ endsAt: null }, { endsAt: { gt: now } }] }] },
         select: { id: true },
       }),
+      organizationId,
     );
     if (!assignment) throw new NotFoundException("Active test assignment not found");
     return this.startAssigned(assignment.id, organizationId, userId);
@@ -41,7 +47,7 @@ export class AttemptsService {
     const now = new Date();
     let attemptId: string;
     try {
-      const created = await this.prisma.withOrganizationContext(organizationId, async tx => {
+      const created = await this.prisma.withUserContext(userId, async tx => {
         // Lock the tenant-owned assignment row before checking the attempt limit.
         await tx.$queryRaw`SELECT "id" FROM "TestAssignment" WHERE "id" = ${assignmentId} AND "organizationId" = ${organizationId} FOR UPDATE`;
         const assignment = await tx.testAssignment.findFirst({
@@ -56,7 +62,7 @@ export class AttemptsService {
           data: { assignmentId, testVersionId: assignment.testVersionId, userId, expiresAt: new Date(now.getTime() + assignment.testVersion.durationSecs * 1000) },
           select: { id: true },
         });
-      });
+      }, organizationId);
       attemptId = created.id;
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2034") {
@@ -68,18 +74,22 @@ export class AttemptsService {
   }
 
   async getAttempt(attemptId: string, userId: string, organizationId?: string): Promise<any> {
-    const scope = organizationId ? null : await this.prisma.testAttempt.findFirst({
+    const scope = await this.prisma.withUserContext(userId, tx => tx.testAttempt.findFirst({
       where: { id: attemptId, userId },
       select: { id: true, assignment: { select: { organizationId: true } } },
-    });
-    if (!organizationId && !scope) throw new NotFoundException("Attempt not found");
-    organizationId = organizationId ?? scope?.assignment?.organizationId;
-    if (!organizationId) {
-      // Standalone practice attempts have no organization tenant.
-      return this.getAttemptData(this.prisma, attemptId, userId, organizationId);
+    }));
+    if (!scope) throw new NotFoundException("Attempt not found");
+    const resolvedOrganizationId = scope.assignment?.organizationId ?? undefined;
+    if (organizationId && organizationId !== resolvedOrganizationId) {
+      throw new NotFoundException("Attempt not found");
     }
-    return this.prisma.withOrganizationContext(organizationId, tx =>
-      this.getAttemptData(tx, attemptId, userId, organizationId),
+    if (!resolvedOrganizationId) {
+      // Standalone practice attempts have no organization tenant.
+      return this.prisma.withUserContext(userId, tx => this.getAttemptData(tx, attemptId, userId, resolvedOrganizationId));
+    }
+    return this.prisma.withUserContext(userId, tx =>
+      this.getAttemptData(tx, attemptId, userId, resolvedOrganizationId),
+      resolvedOrganizationId,
     );
   }
 
@@ -91,15 +101,15 @@ export class AttemptsService {
     if (!attempt) throw new NotFoundException("Attempt not found");
     if (attempt.status === AttemptStatus.IN_PROGRESS && attempt.expiresAt <= new Date()) {
       await this.finalize(attempt.id, userId, true, organizationId);
-      return this.getAttempt(attemptId, userId);
+      return this.getAttempt(attemptId, userId, organizationId);
     }
     const questionVersionIds = attempt.testVersion.sections.flatMap((section: any) => section.questions.map((q: any) => q.questionVersionId));
     const [versions, questionTypes] = await Promise.all([
       db.questionVersion.findMany({ where: { id: { in: questionVersionIds } }, select: { id: true, stem: true, options: true } }),
       db.question.findMany({ where: { id: { in: attempt.testVersion.sections.flatMap((section: any) => section.questions.map((q: any) => q.questionId)) } }, select: { id: true, type: true } }),
     ]);
-    const typeMap = new Map(questionTypes.map((q: any) => [q.id, q.type]));
-    const versionMap = new Map(versions.map((v: any) => [v.id, v]));
+    const typeMap = new Map<string, string>(questionTypes.map((q: any) => [q.id, q.type]));
+    const versionMap = new Map<string, { stem: Prisma.JsonValue; options: Prisma.JsonValue }>(versions.map((v: any) => [v.id, { stem: v.stem, options: v.options }]));
     const answerMap = new Map(attempt.answers.map((answer: any) => [answer.testQuestionId, answer.response]));
     return {
       id: attempt.id, status: attempt.status, startedAt: attempt.startedAt, expiresAt: attempt.expiresAt, submittedAt: attempt.submittedAt, evaluatedAt: attempt.evaluatedAt, score: attempt.score, serverTime: new Date(),
