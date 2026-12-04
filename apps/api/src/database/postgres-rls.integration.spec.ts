@@ -161,7 +161,7 @@ describeIfDatabase("PostgreSQL row-level security integration", () => {
         const visible = await tx.$queryRaw<Array<{ id: string }>>`
           SELECT id FROM "Question" WHERE id IN (${questionA}, ${questionB}) ORDER BY id
         `;
-        expect(visible).toEqual([{ id: questionA }]);
+        expect(visible).toEqual([{ id: questionA }, { id: insertedForA }]);
 
         const updateOtherTenant = await tx.$executeRaw`
           UPDATE "Question" SET status = 'ARCHIVED'::"QuestionStatus" WHERE id = ${questionB}
