@@ -135,7 +135,26 @@ describeIfDatabase("PostgreSQL row-level security integration", () => {
         USING ("organizationId" = current_setting('app.current_organization_id', true))
         WITH CHECK ("organizationId" = current_setting('app.current_organization_id', true))
       `);
-      await admin.$executeRawUnsafe(`GRANT SELECT, UPDATE, DELETE ON TABLE "Question" TO ${roleName}`);
+      await admin.$executeRawUnsafe(`GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "Question" TO ${roleName}`);
+
+      const insertedForA = `rls-question-insert-a-${suffix}`;
+      const rejectedForB = `rls-question-insert-b-${suffix}`;
+
+      await app.$transaction(async tx => {
+        await tx.$executeRaw`SELECT set_config('app.current_organization_id', ${orgA}, true)`;
+        await tx.$executeRaw`
+          INSERT INTO "Question" ("id", "ownerType", "organizationId", "createdById", "type", "updatedAt")
+          VALUES (${insertedForA}, 'ORGANIZATION'::"QuestionOwnerType", ${orgA}, ${userId}, 'MCQ_SINGLE'::"QuestionType", CURRENT_TIMESTAMP)
+        `;
+      });
+
+      await expect(app.$transaction(async tx => {
+        await tx.$executeRaw`SELECT set_config('app.current_organization_id', ${orgA}, true)`;
+        await tx.$executeRaw`
+          INSERT INTO "Question" ("id", "ownerType", "organizationId", "createdById", "type", "updatedAt")
+          VALUES (${rejectedForB}, 'ORGANIZATION'::"QuestionOwnerType", ${orgB}, ${userId}, 'MCQ_SINGLE'::"QuestionType", CURRENT_TIMESTAMP)
+        `;
+      })).rejects.toThrow();
 
       await app.$transaction(async tx => {
         await tx.$executeRaw`SELECT set_config('app.current_organization_id', ${orgA}, true)`;
@@ -163,8 +182,8 @@ describeIfDatabase("PostgreSQL row-level security integration", () => {
       await admin.$executeRawUnsafe(`DROP POLICY IF EXISTS "${policyName}" ON "Question"`);
       await admin.$executeRawUnsafe('ALTER TABLE "Question" NO FORCE ROW LEVEL SECURITY');
       await admin.$executeRawUnsafe('ALTER TABLE "Question" DISABLE ROW LEVEL SECURITY');
-      await admin.$executeRawUnsafe(`REVOKE SELECT, UPDATE, DELETE ON TABLE "Question" FROM ${roleName}`);
-      await admin.question.deleteMany({ where: { id: { in: [questionA, questionB] } } });
+      await admin.$executeRawUnsafe(`REVOKE SELECT, INSERT, UPDATE, DELETE ON TABLE "Question" FROM ${roleName}`);
+      await admin.question.deleteMany({ where: { id: { in: [questionA, questionB, `rls-question-insert-a-${suffix}`] } } });
       await admin.organization.deleteMany({ where: { id: { in: [orgA, orgB] } } });
       await admin.user.delete({ where: { id: userId } });
     }
