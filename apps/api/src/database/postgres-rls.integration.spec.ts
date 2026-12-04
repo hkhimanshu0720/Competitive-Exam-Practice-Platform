@@ -159,7 +159,7 @@ describeIfDatabase("PostgreSQL row-level security integration", () => {
       await app.$transaction(async tx => {
         await tx.$executeRaw`SELECT set_config('app.current_organization_id', ${orgA}, true)`;
         const visible = await tx.$queryRaw<Array<{ id: string }>>`
-          SELECT id FROM "Question" WHERE id IN (${questionA}, ${questionB}) ORDER BY id
+          SELECT id FROM "Question" WHERE id IN (${questionA}, ${questionB}, ${insertedForA}) ORDER BY id
         `;
         expect(visible).toEqual([{ id: questionA }, { id: insertedForA }]);
 
