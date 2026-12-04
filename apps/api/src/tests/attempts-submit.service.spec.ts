@@ -22,6 +22,7 @@ describe("AttemptsService.submit", () => {
       $transaction: jest.fn(async (callback: (client: typeof tx) => unknown) => callback(tx))
     };
     (prisma as any).withUserContext = async (_userId: string, work: (db: any) => Promise<unknown>) => work(prisma);
+    (tx as any).$queryRaw = jest.fn().mockResolvedValue([]);
     const service = new AttemptsService(prisma as any);
 
     const result = await service.submit("attempt-1", "student-1");
