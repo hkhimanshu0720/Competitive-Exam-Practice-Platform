@@ -102,6 +102,27 @@ describeIfDatabase("additional nested tenant-owned PostgreSQL RLS", () => {
         expect(rows).toEqual([{ id: versionA }]);
       });
       await app.$transaction(async tx => {
+        await tx.$executeRaw`SELECT set_config('app.current_organization_id', ${orgA}, true)`;
+        const ownVersion = `rls-qv-own-write-${suffix}`;
+        await tx.$executeRaw`
+          INSERT INTO "QuestionVersion" ("id", "questionId", "version", "stem")
+          VALUES (${ownVersion}, ${questionA}, 2, '{"text":"Tenant A write"}'::jsonb)
+        `;
+        const hiddenUpdate = await tx.$executeRaw`
+          UPDATE "QuestionVersion" SET stem = '{"text":"unauthorized"}'::jsonb WHERE id = ${versionB}
+        `;
+        const hiddenDelete = await tx.$executeRaw`
+          DELETE FROM "QuestionVersion" WHERE id = ${versionB}
+        `;
+        expect(hiddenUpdate).toBe(0);
+        expect(hiddenDelete).toBe(0);
+        await expect(tx.$executeRaw`
+          INSERT INTO "QuestionVersion" ("id", "questionId", "version", "stem")
+          VALUES (${`rls-qv-cross-write-${suffix}`}, ${questionB}, 2, '{"text":"cross tenant"}'::jsonb)
+        `).rejects.toThrow();
+        await tx.$executeRaw`DELETE FROM "QuestionVersion" WHERE id = ${ownVersion}`;
+      });
+      await app.$transaction(async tx => {
         await tx.$executeRaw`SELECT set_config('app.current_organization_id', ${orgB}, true)`;
         const rows = await tx.$queryRaw<Array<{ id: string }>>`
           SELECT id FROM "QuestionVersion" WHERE id IN (${versionA}, ${versionB}) ORDER BY id
