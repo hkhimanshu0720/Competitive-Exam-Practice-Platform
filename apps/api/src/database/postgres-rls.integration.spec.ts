@@ -463,7 +463,11 @@ describeIfDatabase("PostgreSQL row-level security integration", () => {
     await admin.testSection.create({ data: { id: `rls-answer-section-${suffix}`, testVersionId: versionId, title: "Section", position: 1 } });
     const sectionId = `rls-answer-section-${suffix}`;
     const testQuestionId = `rls-answer-question-${suffix}`;
-    await admin.testQuestion.create({ data: { id: testQuestionId, sectionId, questionId: `question-${suffix}`, questionVersionId: `question-version-${suffix}`, position: 1, marks: 1 } });
+    const insertedQuestionId = `rls-answer-insert-question-${suffix}`;
+    await admin.testQuestion.createMany({ data: [
+      { id: testQuestionId, sectionId, questionId: `question-${suffix}`, questionVersionId: `question-version-${suffix}`, position: 1, marks: 1 },
+      { id: insertedQuestionId, sectionId, questionId: `question-insert-${suffix}`, questionVersionId: `question-version-insert-${suffix}`, position: 2, marks: 1 },
+    ] });
     await admin.attemptAnswer.createMany({ data: [
       { id: answerA, attemptId: attemptA, testQuestionId, response: { choice: "A" } },
       { id: answerB, attemptId: attemptB, testQuestionId, response: { choice: "B" } },
@@ -506,7 +510,7 @@ describeIfDatabase("PostgreSQL row-level security integration", () => {
 
         await tx.$executeRaw`
           INSERT INTO "AttemptAnswer" ("id", "attemptId", "testQuestionId", "response", "savedAt")
-          VALUES (${insertedForA}, ${attemptA}, ${testQuestionId}, '{"choice":"C"}'::jsonb, CURRENT_TIMESTAMP)
+          VALUES (${insertedForA}, ${attemptA}, ${insertedQuestionId}, '{"choice":"C"}'::jsonb, CURRENT_TIMESTAMP)
         `;
         const visibleAfterInsert = await tx.$queryRaw<Array<{ id: string }>>`
           SELECT id FROM "AttemptAnswer" WHERE id IN (${answerA}, ${answerB}, ${insertedForA}) ORDER BY id
@@ -536,7 +540,7 @@ describeIfDatabase("PostgreSQL row-level security integration", () => {
       await admin.$executeRawUnsafe(`REVOKE SELECT, INSERT, UPDATE, DELETE ON TABLE "AttemptAnswer" FROM ${roleName}`);
       await admin.$executeRawUnsafe(`REVOKE SELECT ON TABLE "TestAttempt" FROM ${roleName}`);
       await admin.attemptAnswer.deleteMany({ where: { id: { in: [answerA, answerB, insertedForA] } } });
-      await admin.testQuestion.deleteMany({ where: { id: testQuestionId } });
+      await admin.testQuestion.deleteMany({ where: { id: { in: [testQuestionId, insertedQuestionId] } } });
       await admin.testSection.deleteMany({ where: { id: sectionId } });
       await admin.testAttempt.deleteMany({ where: { id: { in: [attemptA, attemptB] } } });
       await admin.testVersion.deleteMany({ where: { id: versionId } });
