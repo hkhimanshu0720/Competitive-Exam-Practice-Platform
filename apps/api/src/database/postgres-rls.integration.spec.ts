@@ -622,4 +622,70 @@ describeIfDatabase("PostgreSQL row-level security integration", () => {
     }
   });
 
+
+  it("enforces organization isolation on the real Invitation table", async () => {
+    const suffix = Date.now().toString();
+    const userId = `rls-inviter-${suffix}`;
+    const orgA = `rls-invitation-org-a-${suffix}`;
+    const orgB = `rls-invitation-org-b-${suffix}`;
+    const invitationA = `rls-invitation-a-${suffix}`;
+    const invitationB = `rls-invitation-b-${suffix}`;
+    const policyName = "invitation_org_isolation_integration";
+
+    await admin.user.create({
+      data: { id: userId, email: `rls-inviter-${suffix}@example.test`, passwordHash: "not-a-login", firstName: "Invitation" },
+    });
+    await admin.organization.createMany({ data: [
+      { id: orgA, name: "Invitation Org A", slug: `rls-invitation-a-${suffix}` },
+      { id: orgB, name: "Invitation Org B", slug: `rls-invitation-b-${suffix}` },
+    ] });
+    await admin.invitation.createMany({ data: [
+      { id: invitationA, organizationId: orgA, email: `a-${suffix}@example.test`, role: "FACULTY", tokenHash: `hash-a-${suffix}`, invitedById: userId, expiresAt: new Date(Date.now() + 3600000) },
+      { id: invitationB, organizationId: orgB, email: `b-${suffix}@example.test`, role: "FACULTY", tokenHash: `hash-b-${suffix}`, invitedById: userId, expiresAt: new Date(Date.now() + 3600000) },
+    ] });
+
+    try {
+      await admin.$executeRawUnsafe('ALTER TABLE "Invitation" ENABLE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe('ALTER TABLE "Invitation" FORCE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe(`
+        CREATE POLICY "${policyName}" ON "Invitation"
+        USING ("organizationId" = current_setting('app.current_organization_id', true))
+        WITH CHECK ("organizationId" = current_setting('app.current_organization_id', true))
+      `);
+      await admin.$executeRawUnsafe(`GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "Invitation" TO ${roleName}`);
+
+      await app.$transaction(async tx => {
+        await tx.$executeRaw`SELECT set_config('app.current_organization_id', ${orgA}, true)`;
+        const visible = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM "Invitation" WHERE id IN (${invitationA}, ${invitationB}) ORDER BY id
+        `;
+        expect(visible).toEqual([{ id: invitationA }]);
+        const hiddenUpdate = await tx.$executeRaw`UPDATE "Invitation" SET status = 'REVOKED'::"InvitationStatus" WHERE id = ${invitationB}`;
+        const hiddenDelete = await tx.$executeRaw`DELETE FROM "Invitation" WHERE id = ${invitationB}`;
+        expect(hiddenUpdate).toBe(0);
+        expect(hiddenDelete).toBe(0);
+      });
+      await expect(app.$transaction(async tx => {
+        await tx.$executeRaw`SELECT set_config('app.current_organization_id', ${orgA}, true)`;
+        await tx.$executeRaw`
+          INSERT INTO "Invitation" ("id", "organizationId", "email", "role", "tokenHash", "invitedById", "expiresAt")
+          VALUES (${`rls-invitation-cross-${suffix}`}, ${orgB}, 'cross@example.test', 'FACULTY'::"MembershipRole", ${`hash-cross-${suffix}`}, ${userId}, CURRENT_TIMESTAMP + INTERVAL '1 hour')
+        `;
+      })).rejects.toThrow();
+      await app.$transaction(async tx => {
+        await tx.$executeRaw`SELECT set_config('app.current_organization_id', '', true)`;
+        const rows = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM "Invitation"`;
+        expect(rows).toEqual([]);
+      });
+    } finally {
+      await admin.$executeRawUnsafe(`DROP POLICY IF EXISTS "${policyName}" ON "Invitation"`);
+      await admin.$executeRawUnsafe('ALTER TABLE "Invitation" NO FORCE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe('ALTER TABLE "Invitation" DISABLE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe(`REVOKE SELECT, INSERT, UPDATE, DELETE ON TABLE "Invitation" FROM ${roleName}`);
+      await admin.invitation.deleteMany({ where: { id: { in: [invitationA, invitationB] } } });
+      await admin.organization.deleteMany({ where: { id: { in: [orgA, orgB] } } });
+      await admin.user.delete({ where: { id: userId } });
+    }
+  });
+
 });
