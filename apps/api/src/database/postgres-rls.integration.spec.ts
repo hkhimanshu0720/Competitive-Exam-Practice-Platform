@@ -447,6 +447,7 @@ describeIfDatabase("PostgreSQL row-level security integration", () => {
     const answerB = `rls-answer-b-${suffix}`;
     const insertedForA = `rls-answer-insert-a-${suffix}`;
     const policyName = "attempt_answer_parent_user_isolation_integration";
+    const parentPolicyName = "test_attempt_parent_user_isolation_integration";
 
     await admin.user.createMany({ data: [
       { id: userA, email: `rls-answer-a-${suffix}@example.test`, passwordHash: "not-a-login", firstName: "Answer A" },
@@ -474,6 +475,9 @@ describeIfDatabase("PostgreSQL row-level security integration", () => {
     ] });
 
     try {
+      await admin.$executeRawUnsafe('ALTER TABLE "TestAttempt" ENABLE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe('ALTER TABLE "TestAttempt" FORCE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe(`CREATE POLICY "${parentPolicyName}" ON "TestAttempt" USING ("userId" = current_setting('app.current_user_id', true)) WITH CHECK ("userId" = current_setting('app.current_user_id', true))`);
       await admin.$executeRawUnsafe('ALTER TABLE "AttemptAnswer" ENABLE ROW LEVEL SECURITY');
       await admin.$executeRawUnsafe('ALTER TABLE "AttemptAnswer" FORCE ROW LEVEL SECURITY');
       await admin.$executeRawUnsafe(`
@@ -490,7 +494,7 @@ describeIfDatabase("PostgreSQL row-level security integration", () => {
         ))
       `);
       await admin.$executeRawUnsafe(`GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "AttemptAnswer" TO ${roleName}`);
-      await admin.$executeRawUnsafe(`GRANT SELECT ON TABLE "TestAttempt" TO ${roleName}`);
+      await admin.$executeRawUnsafe(`GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "TestAttempt" TO ${roleName}`);
 
       await app.$transaction(async tx => {
         await tx.$executeRaw`SELECT set_config('app.current_user_id', ${userA}, true)`;
@@ -534,11 +538,14 @@ describeIfDatabase("PostgreSQL row-level security integration", () => {
         expect(withoutContext).toEqual([]);
       });
     } finally {
+      await admin.$executeRawUnsafe(`DROP POLICY IF EXISTS "${parentPolicyName}" ON "TestAttempt"`);
+      await admin.$executeRawUnsafe('ALTER TABLE "TestAttempt" NO FORCE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe('ALTER TABLE "TestAttempt" DISABLE ROW LEVEL SECURITY');
       await admin.$executeRawUnsafe(`DROP POLICY IF EXISTS "${policyName}" ON "AttemptAnswer"`);
       await admin.$executeRawUnsafe('ALTER TABLE "AttemptAnswer" NO FORCE ROW LEVEL SECURITY');
       await admin.$executeRawUnsafe('ALTER TABLE "AttemptAnswer" DISABLE ROW LEVEL SECURITY');
       await admin.$executeRawUnsafe(`REVOKE SELECT, INSERT, UPDATE, DELETE ON TABLE "AttemptAnswer" FROM ${roleName}`);
-      await admin.$executeRawUnsafe(`REVOKE SELECT ON TABLE "TestAttempt" FROM ${roleName}`);
+      await admin.$executeRawUnsafe(`REVOKE SELECT, INSERT, UPDATE, DELETE ON TABLE "TestAttempt" FROM ${roleName}`);
       await admin.attemptAnswer.deleteMany({ where: { id: { in: [answerA, answerB, insertedForA] } } });
       await admin.testQuestion.deleteMany({ where: { id: { in: [testQuestionId, insertedQuestionId] } } });
       await admin.testSection.deleteMany({ where: { id: sectionId } });
