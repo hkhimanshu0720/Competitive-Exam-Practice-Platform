@@ -231,7 +231,7 @@ describeIfDatabase("additional nested tenant-owned PostgreSQL RLS", () => {
         const ownRecipient = `rls-recipient-own-write-${suffix}`;
         await tx.$executeRaw`
           INSERT INTO "TestAssignmentRecipient" ("id", "assignmentId", "userId")
-          VALUES (${ownRecipient}, ${assignmentA}, ${userA})
+          VALUES (${ownRecipient}, ${assignmentA}, ${userB})
         `;
         const hiddenUpdate = await tx.$executeRaw`
           UPDATE "TestAssignmentRecipient" SET "userId" = ${userA} WHERE id = ${recipientB}
