@@ -50,6 +50,9 @@ jobs:
         env:
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/exam_platform
 
+      - name: Apply database migrations
+        run: pnpm --filter @exam-platform/database db:migrate:deploy
+
       - name: Typecheck workspaces
         run: pnpm typecheck
 

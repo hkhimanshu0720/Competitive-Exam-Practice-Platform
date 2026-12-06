@@ -106,4 +106,161 @@ describeIfDatabase("PostgreSQL row-level security integration", () => {
     expect(outside[0].tenant).toBe("");
   });
 
+  it("enforces tenant isolation on the real Question table", async () => {
+    const suffix = Date.now().toString();
+    const userId = `rls-user-${suffix}`;
+    const orgA = `rls-org-a-${suffix}`;
+    const orgB = `rls-org-b-${suffix}`;
+    const questionA = `rls-question-a-${suffix}`;
+    const questionB = `rls-question-b-${suffix}`;
+    const policyName = "question_org_isolation_integration";
+
+    await admin.user.create({
+      data: { id: userId, email: `rls-${suffix}@example.test`, passwordHash: "not-a-login", firstName: "RLS" },
+    });
+    await admin.organization.create({ data: { id: orgA, name: "RLS Org A", slug: `rls-a-${suffix}` } });
+    await admin.organization.create({ data: { id: orgB, name: "RLS Org B", slug: `rls-b-${suffix}` } });
+    await admin.question.create({
+      data: { id: questionA, ownerType: "ORGANIZATION", organizationId: orgA, createdById: userId, type: "MCQ_SINGLE" },
+    });
+    await admin.question.create({
+      data: { id: questionB, ownerType: "ORGANIZATION", organizationId: orgB, createdById: userId, type: "MCQ_SINGLE" },
+    });
+
+    try {
+      await admin.$executeRawUnsafe('ALTER TABLE "Question" ENABLE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe('ALTER TABLE "Question" FORCE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe(`
+        CREATE POLICY "${policyName}" ON "Question"
+        USING ("organizationId" = current_setting('app.current_organization_id', true))
+        WITH CHECK ("organizationId" = current_setting('app.current_organization_id', true))
+      `);
+      await admin.$executeRawUnsafe(`GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "Question" TO ${roleName}`);
+
+      const insertedForA = `rls-question-insert-a-${suffix}`;
+      const rejectedForB = `rls-question-insert-b-${suffix}`;
+
+      await app.$transaction(async tx => {
+        await tx.$executeRaw`SELECT set_config('app.current_organization_id', ${orgA}, true)`;
+        await tx.$executeRaw`
+          INSERT INTO "Question" ("id", "ownerType", "organizationId", "createdById", "type", "updatedAt")
+          VALUES (${insertedForA}, 'ORGANIZATION'::"QuestionOwnerType", ${orgA}, ${userId}, 'MCQ_SINGLE'::"QuestionType", CURRENT_TIMESTAMP)
+        `;
+      });
+
+      await expect(app.$transaction(async tx => {
+        await tx.$executeRaw`SELECT set_config('app.current_organization_id', ${orgA}, true)`;
+        await tx.$executeRaw`
+          INSERT INTO "Question" ("id", "ownerType", "organizationId", "createdById", "type", "updatedAt")
+          VALUES (${rejectedForB}, 'ORGANIZATION'::"QuestionOwnerType", ${orgB}, ${userId}, 'MCQ_SINGLE'::"QuestionType", CURRENT_TIMESTAMP)
+        `;
+      })).rejects.toThrow();
+
+      await app.$transaction(async tx => {
+        await tx.$executeRaw`SELECT set_config('app.current_organization_id', ${orgA}, true)`;
+        const visible = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM "Question" WHERE id IN (${questionA}, ${questionB}, ${insertedForA}) ORDER BY id
+        `;
+        expect(visible).toEqual([{ id: questionA }, { id: insertedForA }]);
+
+        const updateOtherTenant = await tx.$executeRaw`
+          UPDATE "Question" SET status = 'ARCHIVED'::"QuestionStatus" WHERE id = ${questionB}
+        `;
+        const deleteOtherTenant = await tx.$executeRaw`
+          DELETE FROM "Question" WHERE id = ${questionB}
+        `;
+        expect(updateOtherTenant).toBe(0);
+        expect(deleteOtherTenant).toBe(0);
+
+        await tx.$executeRaw`SELECT set_config('app.current_organization_id', '', true)`;
+        const withoutContext = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM "Question" WHERE id IN (${questionA}, ${questionB})
+        `;
+        expect(withoutContext).toEqual([]);
+      });
+    } finally {
+      await admin.$executeRawUnsafe(`DROP POLICY IF EXISTS "${policyName}" ON "Question"`);
+      await admin.$executeRawUnsafe('ALTER TABLE "Question" NO FORCE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe('ALTER TABLE "Question" DISABLE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe(`REVOKE SELECT, INSERT, UPDATE, DELETE ON TABLE "Question" FROM ${roleName}`);
+      await admin.question.deleteMany({ where: { id: { in: [questionA, questionB, `rls-question-insert-a-${suffix}`] } } });
+      await admin.organization.deleteMany({ where: { id: { in: [orgA, orgB] } } });
+      await admin.user.delete({ where: { id: userId } });
+    }
+  });
+
+  it("enforces tenant isolation on the real Test table", async () => {
+    const suffix = Date.now().toString();
+    const orgA = `rls-test-org-a-${suffix}`;
+    const orgB = `rls-test-org-b-${suffix}`;
+    const testA = `rls-test-a-${suffix}`;
+    const testB = `rls-test-b-${suffix}`;
+    const insertedForA = `rls-test-insert-a-${suffix}`;
+    const policyName = "test_org_isolation_integration";
+
+    await admin.organization.create({ data: { id: orgA, name: "RLS Test Org A", slug: `rls-test-a-${suffix}` } });
+    await admin.organization.create({ data: { id: orgB, name: "RLS Test Org B", slug: `rls-test-b-${suffix}` } });
+    await admin.test.create({
+      data: { id: testA, organizationId: orgA, createdById: "rls-test-creator", title: "Tenant A test" },
+    });
+    await admin.test.create({
+      data: { id: testB, organizationId: orgB, createdById: "rls-test-creator", title: "Tenant B test" },
+    });
+
+    try {
+      await admin.$executeRawUnsafe('ALTER TABLE "Test" ENABLE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe('ALTER TABLE "Test" FORCE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe(`
+        CREATE POLICY "${policyName}" ON "Test"
+        USING ("organizationId" = current_setting('app.current_organization_id', true))
+        WITH CHECK ("organizationId" = current_setting('app.current_organization_id', true))
+      `);
+      await admin.$executeRawUnsafe(`GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "Test" TO ${roleName}`);
+
+      await app.$transaction(async tx => {
+        await tx.$executeRaw`SELECT set_config('app.current_organization_id', ${orgA}, true)`;
+        await tx.$executeRaw`
+          INSERT INTO "Test" ("id", "organizationId", "createdById", "title", "updatedAt")
+          VALUES (${insertedForA}, ${orgA}, 'rls-test-creator', 'Tenant A inserted test', CURRENT_TIMESTAMP)
+        `;
+        const visible = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM "Test" WHERE id IN (${testA}, ${testB}, ${insertedForA}) ORDER BY id
+        `;
+        expect(visible).toEqual([{ id: testA }, { id: insertedForA }]);
+        const updateOtherTenant = await tx.$executeRaw`
+          UPDATE "Test" SET title = 'tampered' WHERE id = ${testB}
+        `;
+        const deleteOtherTenant = await tx.$executeRaw`
+          DELETE FROM "Test" WHERE id = ${testB}
+        `;
+        expect(updateOtherTenant).toBe(0);
+        expect(deleteOtherTenant).toBe(0);
+      });
+
+      await expect(app.$transaction(async tx => {
+        await tx.$executeRaw`SELECT set_config('app.current_organization_id', ${orgA}, true)`;
+        await tx.$executeRaw`
+          INSERT INTO "Test" ("id", "organizationId", "createdById", "title", "updatedAt")
+          VALUES (${`rls-test-rejected-b-${suffix}`}, ${orgB}, 'rls-test-creator', 'Rejected', CURRENT_TIMESTAMP)
+        `;
+      })).rejects.toThrow();
+
+      await app.$transaction(async tx => {
+        await tx.$executeRaw`SELECT set_config('app.current_organization_id', '', true)`;
+        const withoutContext = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM "Test" WHERE id IN (${testA}, ${testB})
+        `;
+        expect(withoutContext).toEqual([]);
+      });
+    } finally {
+      await admin.$executeRawUnsafe(`DROP POLICY IF EXISTS "${policyName}" ON "Test"`);
+      await admin.$executeRawUnsafe('ALTER TABLE "Test" NO FORCE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe('ALTER TABLE "Test" DISABLE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe(`REVOKE SELECT, INSERT, UPDATE, DELETE ON TABLE "Test" FROM ${roleName}`);
+      await admin.test.deleteMany({ where: { id: { in: [testA, testB, insertedForA] } } });
+      await admin.organization.deleteMany({ where: { id: { in: [orgA, orgB] } } });
+    }
+  });
+
+
 });
