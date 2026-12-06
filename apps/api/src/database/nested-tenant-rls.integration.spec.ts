@@ -116,11 +116,14 @@ describeIfDatabase("additional nested tenant-owned PostgreSQL RLS", () => {
         `;
         expect(hiddenUpdate).toBe(0);
         expect(hiddenDelete).toBe(0);
-        await expect(tx.$executeRaw`
-          UPDATE "QuestionVersion" SET "questionId" = ${questionB} WHERE id = ${ownVersion}
-        `).rejects.toThrow();
         await tx.$executeRaw`DELETE FROM "QuestionVersion" WHERE id = ${ownVersion}`;
       });
+      await expect(app.$transaction(async tx => {
+        await tx.$executeRaw`SELECT set_config('app.current_organization_id', ${orgA}, true)`;
+        await tx.$executeRaw`
+          UPDATE "QuestionVersion" SET "questionId" = ${questionB} WHERE id = ${versionA}
+        `;
+      })).rejects.toThrow();
       await app.$transaction(async tx => {
         await tx.$executeRaw`SELECT set_config('app.current_organization_id', ${orgB}, true)`;
         const rows = await tx.$queryRaw<Array<{ id: string }>>`
@@ -244,11 +247,14 @@ describeIfDatabase("additional nested tenant-owned PostgreSQL RLS", () => {
         `;
         expect(hiddenUpdate).toBe(0);
         expect(hiddenDelete).toBe(0);
-        await expect(tx.$executeRaw`
-          UPDATE "TestAssignmentRecipient" SET "assignmentId" = ${assignmentB} WHERE id = ${ownRecipient}
-        `).rejects.toThrow();
         await tx.$executeRaw`DELETE FROM "TestAssignmentRecipient" WHERE id = ${ownRecipient}`;
       });
+      await expect(app.$transaction(async tx => {
+        await tx.$executeRaw`SELECT set_config('app.current_organization_id', ${orgA}, true)`;
+        await tx.$executeRaw`
+          UPDATE "TestAssignmentRecipient" SET "assignmentId" = ${assignmentB} WHERE id = ${recipientA}
+        `;
+      })).rejects.toThrow();
       await app.$transaction(async tx => {
         await tx.$executeRaw`SELECT set_config('app.current_organization_id', ${orgB}, true)`;
         const rows = await tx.$queryRaw<Array<{ id: string }>>`
