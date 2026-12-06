@@ -116,6 +116,9 @@ describeIfDatabase("additional nested tenant-owned PostgreSQL RLS", () => {
         `;
         expect(hiddenUpdate).toBe(0);
         expect(hiddenDelete).toBe(0);
+        await expect(tx.$executeRaw`
+          UPDATE "QuestionVersion" SET "questionId" = ${questionB} WHERE id = ${ownVersion}
+        `).rejects.toThrow();
         await tx.$executeRaw`DELETE FROM "QuestionVersion" WHERE id = ${ownVersion}`;
       });
       await app.$transaction(async tx => {
@@ -241,6 +244,9 @@ describeIfDatabase("additional nested tenant-owned PostgreSQL RLS", () => {
         `;
         expect(hiddenUpdate).toBe(0);
         expect(hiddenDelete).toBe(0);
+        await expect(tx.$executeRaw`
+          UPDATE "TestAssignmentRecipient" SET "assignmentId" = ${assignmentB} WHERE id = ${ownRecipient}
+        `).rejects.toThrow();
         await tx.$executeRaw`DELETE FROM "TestAssignmentRecipient" WHERE id = ${ownRecipient}`;
       });
       await app.$transaction(async tx => {
