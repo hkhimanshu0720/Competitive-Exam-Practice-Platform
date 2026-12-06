@@ -263,4 +263,363 @@ describeIfDatabase("PostgreSQL row-level security integration", () => {
   });
 
 
+  it("enforces tenant isolation on the real TestAssignment table", async () => {
+    const suffix = Date.now().toString();
+    const orgA = `rls-assignment-org-a-${suffix}`;
+    const orgB = `rls-assignment-org-b-${suffix}`;
+    const testA = `rls-assignment-test-a-${suffix}`;
+    const testB = `rls-assignment-test-b-${suffix}`;
+    const versionA = `rls-assignment-version-a-${suffix}`;
+    const versionB = `rls-assignment-version-b-${suffix}`;
+    const assignmentA = `rls-assignment-a-${suffix}`;
+    const assignmentB = `rls-assignment-b-${suffix}`;
+    const insertedForA = `rls-assignment-insert-a-${suffix}`;
+    const rejectedForB = `rls-assignment-rejected-b-${suffix}`;
+    const policyName = "test_assignment_org_isolation_integration";
+
+    await admin.organization.create({ data: { id: orgA, name: "RLS Assignment Org A", slug: `rls-assignment-a-${suffix}` } });
+    await admin.organization.create({ data: { id: orgB, name: "RLS Assignment Org B", slug: `rls-assignment-b-${suffix}` } });
+    await admin.test.create({ data: { id: testA, organizationId: orgA, createdById: "rls-assignment-creator", title: "Tenant A assignment test" } });
+    await admin.test.create({ data: { id: testB, organizationId: orgB, createdById: "rls-assignment-creator", title: "Tenant B assignment test" } });
+    await admin.testVersion.create({ data: { id: versionA, testId: testA, version: 1, durationSecs: 1800, totalMarks: 10 } });
+    await admin.testVersion.create({ data: { id: versionB, testId: testB, version: 1, durationSecs: 1800, totalMarks: 10 } });
+    await admin.testAssignment.create({
+      data: { id: assignmentA, testVersionId: versionA, organizationId: orgA, assignedById: "rls-assignment-creator" },
+    });
+    await admin.testAssignment.create({
+      data: { id: assignmentB, testVersionId: versionB, organizationId: orgB, assignedById: "rls-assignment-creator" },
+    });
+
+    try {
+      await admin.$executeRawUnsafe('ALTER TABLE "TestAssignment" ENABLE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe('ALTER TABLE "TestAssignment" FORCE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe(`
+        CREATE POLICY "${policyName}" ON "TestAssignment"
+        USING ("organizationId" = current_setting('app.current_organization_id', true))
+        WITH CHECK ("organizationId" = current_setting('app.current_organization_id', true))
+      `);
+      await admin.$executeRawUnsafe(`GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "TestAssignment" TO ${roleName}`);
+
+      await app.$transaction(async tx => {
+        await tx.$executeRaw`SELECT set_config('app.current_organization_id', ${orgA}, true)`;
+        await tx.$executeRaw`
+          INSERT INTO "TestAssignment" ("id", "testVersionId", "organizationId", "assignedById", "createdAt")
+          VALUES (${insertedForA}, ${versionA}, ${orgA}, 'rls-assignment-creator', CURRENT_TIMESTAMP)
+        `;
+        const visible = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM "TestAssignment"
+          WHERE id IN (${assignmentA}, ${assignmentB}, ${insertedForA}) ORDER BY id
+        `;
+        expect(visible).toEqual([{ id: assignmentA }, { id: insertedForA }]);
+        const updateOtherTenant = await tx.$executeRaw`
+          UPDATE "TestAssignment" SET "maxAttempts" = 9 WHERE id = ${assignmentB}
+        `;
+        const deleteOtherTenant = await tx.$executeRaw`
+          DELETE FROM "TestAssignment" WHERE id = ${assignmentB}
+        `;
+        expect(updateOtherTenant).toBe(0);
+        expect(deleteOtherTenant).toBe(0);
+      });
+
+      await expect(app.$transaction(async tx => {
+        await tx.$executeRaw`SELECT set_config('app.current_organization_id', ${orgA}, true)`;
+        await tx.$executeRaw`
+          INSERT INTO "TestAssignment" ("id", "testVersionId", "organizationId", "assignedById", "createdAt")
+          VALUES (${rejectedForB}, ${versionB}, ${orgB}, 'rls-assignment-creator', CURRENT_TIMESTAMP)
+        `;
+      })).rejects.toThrow();
+
+      await app.$transaction(async tx => {
+        await tx.$executeRaw`SELECT set_config('app.current_organization_id', '', true)`;
+        const withoutContext = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM "TestAssignment" WHERE id IN (${assignmentA}, ${assignmentB})
+        `;
+        expect(withoutContext).toEqual([]);
+      });
+    } finally {
+      await admin.$executeRawUnsafe(`DROP POLICY IF EXISTS "${policyName}" ON "TestAssignment"`);
+      await admin.$executeRawUnsafe('ALTER TABLE "TestAssignment" NO FORCE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe('ALTER TABLE "TestAssignment" DISABLE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe(`REVOKE SELECT, INSERT, UPDATE, DELETE ON TABLE "TestAssignment" FROM ${roleName}`);
+      await admin.testAssignment.deleteMany({ where: { id: { in: [assignmentA, assignmentB, insertedForA] } } });
+      await admin.testVersion.deleteMany({ where: { id: { in: [versionA, versionB] } } });
+      await admin.test.deleteMany({ where: { id: { in: [testA, testB] } } });
+      await admin.organization.deleteMany({ where: { id: { in: [orgA, orgB] } } });
+    }
+  });
+
+
+  it("enforces user ownership on standalone TestAttempt rows", async () => {
+    const suffix = Date.now().toString();
+    const userA = `rls-attempt-user-a-${suffix}`;
+    const userB = `rls-attempt-user-b-${suffix}`;
+    const org = `rls-attempt-org-${suffix}`;
+    const testId = `rls-attempt-test-${suffix}`;
+    const versionId = `rls-attempt-version-${suffix}`;
+    const attemptA = `rls-attempt-a-${suffix}`;
+    const attemptB = `rls-attempt-b-${suffix}`;
+    const insertedForA = `rls-attempt-insert-a-${suffix}`;
+    const policyName = "test_attempt_user_isolation_integration";
+
+    await admin.user.createMany({ data: [
+      { id: userA, email: `rls-attempt-a-${suffix}@example.test`, passwordHash: "not-a-login", firstName: "Attempt A" },
+      { id: userB, email: `rls-attempt-b-${suffix}@example.test`, passwordHash: "not-a-login", firstName: "Attempt B" },
+    ] });
+    await admin.organization.create({ data: { id: org, name: "RLS Attempt Org", slug: `rls-attempt-org-${suffix}` } });
+    await admin.test.create({ data: { id: testId, organizationId: org, createdById: userA, title: "Attempt policy test" } });
+    await admin.testVersion.create({ data: { id: versionId, testId, version: 1, durationSecs: 1800, totalMarks: 10 } });
+    const expiresAt = new Date(Date.now() + 60 * 60 * 1000);
+    await admin.testAttempt.createMany({ data: [
+      { id: attemptA, testVersionId: versionId, userId: userA, expiresAt },
+      { id: attemptB, testVersionId: versionId, userId: userB, expiresAt },
+    ] });
+
+    try {
+      await admin.$executeRawUnsafe('ALTER TABLE "TestAttempt" ENABLE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe('ALTER TABLE "TestAttempt" FORCE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe(`
+        CREATE POLICY "${policyName}" ON "TestAttempt"
+        USING ("userId" = current_setting('app.current_user_id', true))
+        WITH CHECK ("userId" = current_setting('app.current_user_id', true))
+      `);
+      await admin.$executeRawUnsafe(`GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "TestAttempt" TO ${roleName}`);
+
+      await app.$transaction(async tx => {
+        await tx.$executeRaw`SELECT set_config('app.current_user_id', ${userA}, true)`;
+        await tx.$executeRaw`
+          INSERT INTO "TestAttempt" ("id", "testVersionId", "userId", "expiresAt")
+          VALUES (${insertedForA}, ${versionId}, ${userA}, ${expiresAt})
+        `;
+        const visible = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM "TestAttempt"
+          WHERE id IN (${attemptA}, ${attemptB}, ${insertedForA}) ORDER BY id
+        `;
+        expect(visible).toEqual([{ id: attemptA }, { id: insertedForA }]);
+        const updateOtherUser = await tx.$executeRaw`
+          UPDATE "TestAttempt" SET status = 'SUBMITTED'::"AttemptStatus" WHERE id = ${attemptB}
+        `;
+        const deleteOtherUser = await tx.$executeRaw`
+          DELETE FROM "TestAttempt" WHERE id = ${attemptB}
+        `;
+        expect(updateOtherUser).toBe(0);
+        expect(deleteOtherUser).toBe(0);
+      });
+
+      await expect(app.$transaction(async tx => {
+        await tx.$executeRaw`SELECT set_config('app.current_user_id', ${userA}, true)`;
+        await tx.$executeRaw`
+          INSERT INTO "TestAttempt" ("id", "testVersionId", "userId", "expiresAt")
+          VALUES (${`rls-attempt-rejected-b-${suffix}`}, ${versionId}, ${userB}, ${expiresAt})
+        `;
+      })).rejects.toThrow();
+
+      await app.$transaction(async tx => {
+        await tx.$executeRaw`SELECT set_config('app.current_user_id', '', true)`;
+        const withoutContext = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM "TestAttempt" WHERE id IN (${attemptA}, ${attemptB})
+        `;
+        expect(withoutContext).toEqual([]);
+      });
+    } finally {
+      await admin.$executeRawUnsafe(`DROP POLICY IF EXISTS "${policyName}" ON "TestAttempt"`);
+      await admin.$executeRawUnsafe('ALTER TABLE "TestAttempt" NO FORCE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe('ALTER TABLE "TestAttempt" DISABLE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe(`REVOKE SELECT, INSERT, UPDATE, DELETE ON TABLE "TestAttempt" FROM ${roleName}`);
+      await admin.testAttempt.deleteMany({ where: { id: { in: [attemptA, attemptB, insertedForA] } } });
+      await admin.testVersion.deleteMany({ where: { id: versionId } });
+      await admin.test.deleteMany({ where: { id: testId } });
+      await admin.organization.deleteMany({ where: { id: org } });
+      await admin.user.deleteMany({ where: { id: { in: [userA, userB] } } });
+    }
+  });
+
+
+  it("restricts AttemptAnswer access through the owning TestAttempt", async () => {
+    const suffix = Date.now().toString();
+    const userA = `rls-answer-user-a-${suffix}`;
+    const userB = `rls-answer-user-b-${suffix}`;
+    const org = `rls-answer-org-${suffix}`;
+    const testId = `rls-answer-test-${suffix}`;
+    const versionId = `rls-answer-version-${suffix}`;
+    const attemptA = `rls-answer-attempt-a-${suffix}`;
+    const attemptB = `rls-answer-attempt-b-${suffix}`;
+    const answerA = `rls-answer-a-${suffix}`;
+    const answerB = `rls-answer-b-${suffix}`;
+    const insertedForA = `rls-answer-insert-a-${suffix}`;
+    const policyName = "attempt_answer_parent_user_isolation_integration";
+    const parentPolicyName = "test_attempt_parent_user_isolation_integration";
+
+    await admin.user.createMany({ data: [
+      { id: userA, email: `rls-answer-a-${suffix}@example.test`, passwordHash: "not-a-login", firstName: "Answer A" },
+      { id: userB, email: `rls-answer-b-${suffix}@example.test`, passwordHash: "not-a-login", firstName: "Answer B" },
+    ] });
+    await admin.organization.create({ data: { id: org, name: "RLS Answer Org", slug: `rls-answer-org-${suffix}` } });
+    await admin.test.create({ data: { id: testId, organizationId: org, createdById: userA, title: "Answer policy test" } });
+    await admin.testVersion.create({ data: { id: versionId, testId, version: 1, durationSecs: 1800, totalMarks: 10 } });
+    const expiresAt = new Date(Date.now() + 60 * 60 * 1000);
+    await admin.testAttempt.createMany({ data: [
+      { id: attemptA, testVersionId: versionId, userId: userA, expiresAt },
+      { id: attemptB, testVersionId: versionId, userId: userB, expiresAt },
+    ] });
+    await admin.testSection.create({ data: { id: `rls-answer-section-${suffix}`, testVersionId: versionId, title: "Section", position: 1 } });
+    const sectionId = `rls-answer-section-${suffix}`;
+    const testQuestionId = `rls-answer-question-${suffix}`;
+    const insertedQuestionId = `rls-answer-insert-question-${suffix}`;
+    await admin.testQuestion.createMany({ data: [
+      { id: testQuestionId, sectionId, questionId: `question-${suffix}`, questionVersionId: `question-version-${suffix}`, position: 1, marks: 1 },
+      { id: insertedQuestionId, sectionId, questionId: `question-insert-${suffix}`, questionVersionId: `question-version-insert-${suffix}`, position: 2, marks: 1 },
+    ] });
+    await admin.attemptAnswer.createMany({ data: [
+      { id: answerA, attemptId: attemptA, testQuestionId, response: { choice: "A" } },
+      { id: answerB, attemptId: attemptB, testQuestionId, response: { choice: "B" } },
+    ] });
+
+    try {
+      await admin.$executeRawUnsafe('ALTER TABLE "TestAttempt" ENABLE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe('ALTER TABLE "TestAttempt" FORCE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe(`CREATE POLICY "${parentPolicyName}" ON "TestAttempt" USING ("userId" = current_setting('app.current_user_id', true)) WITH CHECK ("userId" = current_setting('app.current_user_id', true))`);
+      await admin.$executeRawUnsafe('ALTER TABLE "AttemptAnswer" ENABLE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe('ALTER TABLE "AttemptAnswer" FORCE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe(`
+        CREATE POLICY "${policyName}" ON "AttemptAnswer"
+        USING (EXISTS (
+          SELECT 1 FROM "TestAttempt" a
+          WHERE a.id = "AttemptAnswer"."attemptId"
+            AND a."userId" = current_setting('app.current_user_id', true)
+        ))
+        WITH CHECK (EXISTS (
+          SELECT 1 FROM "TestAttempt" a
+          WHERE a.id = "AttemptAnswer"."attemptId"
+            AND a."userId" = current_setting('app.current_user_id', true)
+        ))
+      `);
+      await admin.$executeRawUnsafe(`GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "AttemptAnswer" TO ${roleName}`);
+      await admin.$executeRawUnsafe(`GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "TestAttempt" TO ${roleName}`);
+
+      await app.$transaction(async tx => {
+        await tx.$executeRaw`SELECT set_config('app.current_user_id', ${userA}, true)`;
+        const visible = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM "AttemptAnswer" WHERE id IN (${answerA}, ${answerB}) ORDER BY id
+        `;
+        expect(visible).toEqual([{ id: answerA }]);
+
+        const updateOtherUser = await tx.$executeRaw`
+          UPDATE "AttemptAnswer" SET response = '{"choice":"tampered"}'::jsonb WHERE id = ${answerB}
+        `;
+        const deleteOtherUser = await tx.$executeRaw`
+          DELETE FROM "AttemptAnswer" WHERE id = ${answerB}
+        `;
+        expect(updateOtherUser).toBe(0);
+        expect(deleteOtherUser).toBe(0);
+
+        await tx.$executeRaw`
+          INSERT INTO "AttemptAnswer" ("id", "attemptId", "testQuestionId", "response", "savedAt")
+          VALUES (${insertedForA}, ${attemptA}, ${insertedQuestionId}, '{"choice":"C"}'::jsonb, CURRENT_TIMESTAMP)
+        `;
+        const visibleAfterInsert = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM "AttemptAnswer" WHERE id IN (${answerA}, ${answerB}, ${insertedForA}) ORDER BY id
+        `;
+        expect(visibleAfterInsert).toEqual([{ id: answerA }, { id: insertedForA }]);
+      });
+
+      await expect(app.$transaction(async tx => {
+        await tx.$executeRaw`SELECT set_config('app.current_user_id', ${userA}, true)`;
+        await tx.$executeRaw`
+          INSERT INTO "AttemptAnswer" ("id", "attemptId", "testQuestionId", "response", "savedAt")
+          VALUES (${`rls-answer-rejected-b-${suffix}`}, ${attemptB}, ${testQuestionId}, '{"choice":"X"}'::jsonb, CURRENT_TIMESTAMP)
+        `;
+      })).rejects.toThrow();
+
+      await app.$transaction(async tx => {
+        await tx.$executeRaw`SELECT set_config('app.current_user_id', '', true)`;
+        const withoutContext = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM "AttemptAnswer" WHERE id IN (${answerA}, ${answerB})
+        `;
+        expect(withoutContext).toEqual([]);
+      });
+    } finally {
+      await admin.$executeRawUnsafe(`DROP POLICY IF EXISTS "${parentPolicyName}" ON "TestAttempt"`);
+      await admin.$executeRawUnsafe('ALTER TABLE "TestAttempt" NO FORCE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe('ALTER TABLE "TestAttempt" DISABLE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe(`DROP POLICY IF EXISTS "${policyName}" ON "AttemptAnswer"`);
+      await admin.$executeRawUnsafe('ALTER TABLE "AttemptAnswer" NO FORCE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe('ALTER TABLE "AttemptAnswer" DISABLE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe(`REVOKE SELECT, INSERT, UPDATE, DELETE ON TABLE "AttemptAnswer" FROM ${roleName}`);
+      await admin.$executeRawUnsafe(`REVOKE SELECT, INSERT, UPDATE, DELETE ON TABLE "TestAttempt" FROM ${roleName}`);
+      await admin.attemptAnswer.deleteMany({ where: { id: { in: [answerA, answerB, insertedForA] } } });
+      await admin.testQuestion.deleteMany({ where: { id: { in: [testQuestionId, insertedQuestionId] } } });
+      await admin.testSection.deleteMany({ where: { id: sectionId } });
+      await admin.testAttempt.deleteMany({ where: { id: { in: [attemptA, attemptB] } } });
+      await admin.testVersion.deleteMany({ where: { id: versionId } });
+      await admin.test.deleteMany({ where: { id: testId } });
+      await admin.organization.deleteMany({ where: { id: org } });
+      await admin.user.deleteMany({ where: { id: { in: [userA, userB] } } });
+    }
+  });
+
+
+  it("requires the matching organization context for assigned attempts", async () => {
+    const suffix = Date.now().toString();
+    const userId = `rls-assigned-user-${suffix}`;
+    const orgId = `rls-assigned-org-${suffix}`;
+    const testId = `rls-assigned-test-${suffix}`;
+    const versionId = `rls-assigned-version-${suffix}`;
+    const assignmentId = `rls-assigned-assignment-${suffix}`;
+    const attemptId = `rls-assigned-attempt-${suffix}`;
+    const assignmentPolicy = "assigned_attempt_assignment_org_integration";
+    const attemptPolicy = "assigned_attempt_user_org_integration";
+
+    await admin.user.create({ data: { id: userId, email: `rls-assigned-${suffix}@example.test`, passwordHash: "not-a-login", firstName: "Assigned" } });
+    await admin.organization.create({ data: { id: orgId, name: "Assigned Attempt Org", slug: `rls-assigned-${suffix}` } });
+    await admin.test.create({ data: { id: testId, organizationId: orgId, createdById: userId, title: "Assigned attempt test" } });
+    await admin.testVersion.create({ data: { id: versionId, testId, version: 1, durationSecs: 1800, totalMarks: 10 } });
+    await admin.testAssignment.create({ data: { id: assignmentId, testVersionId: versionId, organizationId: orgId, assignedById: userId } });
+    await admin.testAttempt.create({ data: { id: attemptId, testVersionId: versionId, assignmentId, userId, expiresAt: new Date(Date.now() + 3600000) } });
+
+    try {
+      await admin.$executeRawUnsafe('ALTER TABLE "TestAssignment" ENABLE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe('ALTER TABLE "TestAssignment" FORCE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe(`CREATE POLICY "${assignmentPolicy}" ON "TestAssignment" USING ("organizationId" = current_setting('app.current_organization_id', true)) WITH CHECK ("organizationId" = current_setting('app.current_organization_id', true))`);
+      await admin.$executeRawUnsafe('ALTER TABLE "TestAttempt" ENABLE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe('ALTER TABLE "TestAttempt" FORCE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe(`CREATE POLICY "${attemptPolicy}" ON "TestAttempt" USING ("userId" = current_setting('app.current_user_id', true) AND ("assignmentId" IS NULL OR EXISTS (SELECT 1 FROM "TestAssignment" ta WHERE ta.id = "TestAttempt"."assignmentId" AND ta."organizationId" = NULLIF(current_setting('app.current_organization_id', true), '')))) WITH CHECK ("userId" = current_setting('app.current_user_id', true) AND ("assignmentId" IS NULL OR EXISTS (SELECT 1 FROM "TestAssignment" ta WHERE ta.id = "TestAttempt"."assignmentId" AND ta."organizationId" = NULLIF(current_setting('app.current_organization_id', true), ''))))`);
+      await admin.$executeRawUnsafe(`GRANT SELECT ON TABLE "TestAssignment", "TestAttempt" TO ${roleName}`);
+
+      await app.$transaction(async tx => {
+        await tx.$executeRawUnsafe("SELECT set_config('app.current_user_id', $1, true)", userId);
+        await tx.$executeRawUnsafe("SELECT set_config('app.current_organization_id', $1, true)", orgId);
+        const visible = await tx.$queryRawUnsafe<Array<{ id: string }>>('SELECT id FROM "TestAttempt" WHERE id = $1', attemptId);
+        expect(visible).toEqual([{ id: attemptId }]);
+      });
+
+      await app.$transaction(async tx => {
+        await tx.$executeRawUnsafe("SELECT set_config('app.current_user_id', $1, true)", userId);
+        await tx.$executeRawUnsafe("SELECT set_config('app.current_organization_id', $1, true)", "another-org");
+        const wrongTenant = await tx.$queryRawUnsafe<Array<{ id: string }>>('SELECT id FROM "TestAttempt" WHERE id = $1', attemptId);
+        expect(wrongTenant).toEqual([]);
+      });
+
+      await app.$transaction(async tx => {
+        await tx.$executeRawUnsafe("SELECT set_config('app.current_user_id', $1, true)", userId);
+        await tx.$executeRawUnsafe("SELECT set_config('app.current_organization_id', $1, true)", "");
+        const noTenant = await tx.$queryRawUnsafe<Array<{ id: string }>>('SELECT id FROM "TestAttempt" WHERE id = $1', attemptId);
+        expect(noTenant).toEqual([]);
+      });
+    } finally {
+      await admin.$executeRawUnsafe(`DROP POLICY IF EXISTS "${attemptPolicy}" ON "TestAttempt"`);
+      await admin.$executeRawUnsafe('ALTER TABLE "TestAttempt" NO FORCE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe('ALTER TABLE "TestAttempt" DISABLE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe(`DROP POLICY IF EXISTS "${assignmentPolicy}" ON "TestAssignment"`);
+      await admin.$executeRawUnsafe('ALTER TABLE "TestAssignment" NO FORCE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe('ALTER TABLE "TestAssignment" DISABLE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe(`REVOKE SELECT ON TABLE "TestAssignment", "TestAttempt" FROM ${roleName}`);
+      await admin.testAttempt.deleteMany({ where: { id: attemptId } });
+      await admin.testAssignment.deleteMany({ where: { id: assignmentId } });
+      await admin.testVersion.deleteMany({ where: { id: versionId } });
+      await admin.test.deleteMany({ where: { id: testId } });
+      await admin.organization.deleteMany({ where: { id: orgId } });
+      await admin.user.delete({ where: { id: userId } });
+    }
+  });
+
 });
