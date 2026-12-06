@@ -92,7 +92,7 @@ describeIfDatabase("additional nested tenant-owned PostgreSQL RLS", () => {
             AND q."organizationId" = current_setting('app.current_organization_id', true)
         ))
       `);
-      await admin.$executeRawUnsafe(`GRANT SELECT ON TABLE "Question", "QuestionVersion" TO ${roleName}`);
+      await admin.$executeRawUnsafe(`GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "Question", "QuestionVersion" TO ${roleName}`);
 
       await app.$transaction(async tx => {
         await tx.$executeRaw`SELECT set_config('app.current_organization_id', ${orgA}, true)`;
@@ -120,7 +120,7 @@ describeIfDatabase("additional nested tenant-owned PostgreSQL RLS", () => {
       await admin.$executeRawUnsafe(`DROP POLICY IF EXISTS "${parentPolicy}" ON "Question"`);
       await admin.$executeRawUnsafe('ALTER TABLE "Question" NO FORCE ROW LEVEL SECURITY');
       await admin.$executeRawUnsafe('ALTER TABLE "Question" DISABLE ROW LEVEL SECURITY');
-      await admin.$executeRawUnsafe(`REVOKE SELECT ON TABLE "Question", "QuestionVersion" FROM ${roleName}`);
+      await admin.$executeRawUnsafe(`REVOKE SELECT, INSERT, UPDATE, DELETE ON TABLE "Question", "QuestionVersion" FROM ${roleName}`);
       await admin.questionVersion.deleteMany({ where: { id: { in: [versionA, versionB] } } });
       await admin.question.deleteMany({ where: { id: { in: [questionA, questionB] } } });
       await admin.organization.deleteMany({ where: { id: { in: [orgA, orgB] } } });
@@ -193,7 +193,7 @@ describeIfDatabase("additional nested tenant-owned PostgreSQL RLS", () => {
             AND a."organizationId" = current_setting('app.current_organization_id', true)
         ))
       `);
-      await admin.$executeRawUnsafe(`GRANT SELECT ON TABLE "TestAssignment", "TestAssignmentRecipient" TO ${roleName}`);
+      await admin.$executeRawUnsafe(`GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "TestAssignment", "TestAssignmentRecipient" TO ${roleName}`);
 
       await app.$transaction(async tx => {
         await tx.$executeRaw`SELECT set_config('app.current_organization_id', ${orgA}, true)`;
@@ -221,7 +221,7 @@ describeIfDatabase("additional nested tenant-owned PostgreSQL RLS", () => {
       await admin.$executeRawUnsafe(`DROP POLICY IF EXISTS "${assignmentPolicy}" ON "TestAssignment"`);
       await admin.$executeRawUnsafe('ALTER TABLE "TestAssignment" NO FORCE ROW LEVEL SECURITY');
       await admin.$executeRawUnsafe('ALTER TABLE "TestAssignment" DISABLE ROW LEVEL SECURITY');
-      await admin.$executeRawUnsafe(`REVOKE SELECT ON TABLE "TestAssignment", "TestAssignmentRecipient" FROM ${roleName}`);
+      await admin.$executeRawUnsafe(`REVOKE SELECT, INSERT, UPDATE, DELETE ON TABLE "TestAssignment", "TestAssignmentRecipient" FROM ${roleName}`);
       await admin.testAssignmentRecipient.deleteMany({ where: { id: { in: [recipientA, recipientB] } } });
       await admin.testAssignment.deleteMany({ where: { id: { in: [assignmentA, assignmentB] } } });
       await admin.testVersion.deleteMany({ where: { id: { in: [versionA, versionB] } } });
