@@ -349,4 +349,89 @@ describeIfDatabase("PostgreSQL row-level security integration", () => {
   });
 
 
+  it("enforces user ownership on standalone TestAttempt rows", async () => {
+    const suffix = Date.now().toString();
+    const userA = `rls-attempt-user-a-${suffix}`;
+    const userB = `rls-attempt-user-b-${suffix}`;
+    const org = `rls-attempt-org-${suffix}`;
+    const testId = `rls-attempt-test-${suffix}`;
+    const versionId = `rls-attempt-version-${suffix}`;
+    const attemptA = `rls-attempt-a-${suffix}`;
+    const attemptB = `rls-attempt-b-${suffix}`;
+    const insertedForA = `rls-attempt-insert-a-${suffix}`;
+    const policyName = "test_attempt_user_isolation_integration";
+
+    await admin.user.createMany({ data: [
+      { id: userA, email: `rls-attempt-a-${suffix}@example.test`, passwordHash: "not-a-login", firstName: "Attempt A" },
+      { id: userB, email: `rls-attempt-b-${suffix}@example.test`, passwordHash: "not-a-login", firstName: "Attempt B" },
+    ] });
+    await admin.organization.create({ data: { id: org, name: "RLS Attempt Org", slug: `rls-attempt-org-${suffix}` } });
+    await admin.test.create({ data: { id: testId, organizationId: org, createdById: userA, title: "Attempt policy test" } });
+    await admin.testVersion.create({ data: { id: versionId, testId, version: 1, durationSecs: 1800, totalMarks: 10 } });
+    const expiresAt = new Date(Date.now() + 60 * 60 * 1000);
+    await admin.testAttempt.createMany({ data: [
+      { id: attemptA, testVersionId: versionId, userId: userA, expiresAt },
+      { id: attemptB, testVersionId: versionId, userId: userB, expiresAt },
+    ] });
+
+    try {
+      await admin.$executeRawUnsafe('ALTER TABLE "TestAttempt" ENABLE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe('ALTER TABLE "TestAttempt" FORCE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe(`
+        CREATE POLICY "${policyName}" ON "TestAttempt"
+        USING ("userId" = current_setting('app.current_user_id', true))
+        WITH CHECK ("userId" = current_setting('app.current_user_id', true))
+      `);
+      await admin.$executeRawUnsafe(`GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "TestAttempt" TO ${roleName}`);
+
+      await app.$transaction(async tx => {
+        await tx.$executeRaw`SELECT set_config('app.current_user_id', ${userA}, true)`;
+        await tx.$executeRaw`
+          INSERT INTO "TestAttempt" ("id", "testVersionId", "userId", "expiresAt")
+          VALUES (${insertedForA}, ${versionId}, ${userA}, ${expiresAt})
+        `;
+        const visible = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM "TestAttempt"
+          WHERE id IN (${attemptA}, ${attemptB}, ${insertedForA}) ORDER BY id
+        `;
+        expect(visible).toEqual([{ id: attemptA }, { id: insertedForA }]);
+        const updateOtherUser = await tx.$executeRaw`
+          UPDATE "TestAttempt" SET status = 'SUBMITTED'::"AttemptStatus" WHERE id = ${attemptB}
+        `;
+        const deleteOtherUser = await tx.$executeRaw`
+          DELETE FROM "TestAttempt" WHERE id = ${attemptB}
+        `;
+        expect(updateOtherUser).toBe(0);
+        expect(deleteOtherUser).toBe(0);
+      });
+
+      await expect(app.$transaction(async tx => {
+        await tx.$executeRaw`SELECT set_config('app.current_user_id', ${userA}, true)`;
+        await tx.$executeRaw`
+          INSERT INTO "TestAttempt" ("id", "testVersionId", "userId", "expiresAt")
+          VALUES (${`rls-attempt-rejected-b-${suffix}`}, ${versionId}, ${userB}, ${expiresAt})
+        `;
+      })).rejects.toThrow();
+
+      await app.$transaction(async tx => {
+        await tx.$executeRaw`SELECT set_config('app.current_user_id', '', true)`;
+        const withoutContext = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM "TestAttempt" WHERE id IN (${attemptA}, ${attemptB})
+        `;
+        expect(withoutContext).toEqual([]);
+      });
+    } finally {
+      await admin.$executeRawUnsafe(`DROP POLICY IF EXISTS "${policyName}" ON "TestAttempt"`);
+      await admin.$executeRawUnsafe('ALTER TABLE "TestAttempt" NO FORCE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe('ALTER TABLE "TestAttempt" DISABLE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe(`REVOKE SELECT, INSERT, UPDATE, DELETE ON TABLE "TestAttempt" FROM ${roleName}`);
+      await admin.testAttempt.deleteMany({ where: { id: { in: [attemptA, attemptB, insertedForA] } } });
+      await admin.testVersion.deleteMany({ where: { id: versionId } });
+      await admin.test.deleteMany({ where: { id: testId } });
+      await admin.organization.deleteMany({ where: { id: org } });
+      await admin.user.deleteMany({ where: { id: { in: [userA, userB] } } });
+    }
+  });
+
+
 });
