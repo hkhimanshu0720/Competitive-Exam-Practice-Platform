@@ -188,7 +188,7 @@ describeIfDatabase("PostgreSQL row-level security integration", () => {
       await admin.user.delete({ where: { id: userId } });
     }
   });
-\n
+
   it("enforces tenant isolation on the real Test table", async () => {
     const suffix = Date.now().toString();
     const orgA = `rls-test-org-a-${suffix}`;
