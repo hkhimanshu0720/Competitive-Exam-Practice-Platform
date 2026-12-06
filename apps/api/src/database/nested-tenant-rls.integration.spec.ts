@@ -116,10 +116,6 @@ describeIfDatabase("additional nested tenant-owned PostgreSQL RLS", () => {
         `;
         expect(hiddenUpdate).toBe(0);
         expect(hiddenDelete).toBe(0);
-        await expect(tx.$executeRaw`
-          INSERT INTO "QuestionVersion" ("id", "questionId", "version", "stem")
-          VALUES (${`rls-qv-cross-write-${suffix}`}, ${questionB}, 2, '{"text":"cross tenant"}'::jsonb)
-        `).rejects.toThrow();
         await tx.$executeRaw`DELETE FROM "QuestionVersion" WHERE id = ${ownVersion}`;
       });
       await app.$transaction(async tx => {
@@ -129,6 +125,13 @@ describeIfDatabase("additional nested tenant-owned PostgreSQL RLS", () => {
         `;
         expect(rows).toEqual([{ id: versionB }]);
       });
+      await expect(app.$transaction(async tx => {
+        await tx.$executeRaw`SELECT set_config('app.current_organization_id', ${orgA}, true)`;
+        await tx.$executeRaw`
+          INSERT INTO "QuestionVersion" ("id", "questionId", "version", "stem")
+          VALUES (${`rls-qv-cross-write-${suffix}`}, ${questionB}, 2, '{"text":"cross tenant"}'::jsonb)
+        `;
+      })).rejects.toThrow();
       await app.$transaction(async tx => {
         await tx.$executeRaw`SELECT set_config('app.current_organization_id', '', true)`;
         const rows = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM "QuestionVersion"`;
@@ -238,10 +241,6 @@ describeIfDatabase("additional nested tenant-owned PostgreSQL RLS", () => {
         `;
         expect(hiddenUpdate).toBe(0);
         expect(hiddenDelete).toBe(0);
-        await expect(tx.$executeRaw`
-          INSERT INTO "TestAssignmentRecipient" ("id", "assignmentId", "userId")
-          VALUES (${`rls-recipient-cross-write-${suffix}`}, ${assignmentB}, ${userB})
-        `).rejects.toThrow();
         await tx.$executeRaw`DELETE FROM "TestAssignmentRecipient" WHERE id = ${ownRecipient}`;
       });
       await app.$transaction(async tx => {
@@ -251,6 +250,13 @@ describeIfDatabase("additional nested tenant-owned PostgreSQL RLS", () => {
         `;
         expect(rows).toEqual([{ id: recipientB }]);
       });
+      await expect(app.$transaction(async tx => {
+        await tx.$executeRaw`SELECT set_config('app.current_organization_id', ${orgA}, true)`;
+        await tx.$executeRaw`
+          INSERT INTO "TestAssignmentRecipient" ("id", "assignmentId", "userId")
+          VALUES (${`rls-recipient-cross-write-${suffix}`}, ${assignmentB}, ${userB})
+        `;
+      })).rejects.toThrow();
       await app.$transaction(async tx => {
         await tx.$executeRaw`SELECT set_config('app.current_organization_id', '', true)`;
         const rows = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM "TestAssignmentRecipient"`;
