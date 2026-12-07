@@ -47,11 +47,31 @@ jobs:
 
       - name: Generate Prisma client
         run: pnpm --filter @exam-platform/database db:generate
-        env:
-          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/exam_platform
 
-      - name: Apply database migrations
+      # CI-only credentials. Production credentials must come from the deployment secret manager.
+      - name: Provision restricted database roles
+        run: |
+          PGPASSWORD=postgres psql "postgresql://postgres:postgres@localhost:5432/exam_platform" -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE ci_migrator LOGIN PASSWORD 'ci_migrator' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT;
+          CREATE ROLE ci_runtime LOGIN PASSWORD 'ci_runtime' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+          GRANT CONNECT ON DATABASE exam_platform TO ci_migrator, ci_runtime;
+          GRANT USAGE, CREATE ON SCHEMA public TO ci_migrator;
+          GRANT USAGE ON SCHEMA public TO ci_runtime;
+          ALTER DEFAULT PRIVILEGES FOR ROLE ci_migrator IN SCHEMA public
+            GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO ci_runtime;
+          ALTER DEFAULT PRIVILEGES FOR ROLE ci_migrator IN SCHEMA public
+            GRANT USAGE, SELECT ON SEQUENCES TO ci_runtime;
+          SQL
+          PGPASSWORD=postgres psql "postgresql://postgres:postgres@localhost:5432/exam_platform" -v ON_ERROR_STOP=1 -c "SELECT rolname, rolsuper, rolbypassrls FROM pg_roles WHERE rolname IN ('ci_migrator', 'ci_runtime') AND NOT rolsuper AND NOT rolbypassrls ORDER BY rolname"
+
+      - name: Apply database migrations as restricted migration role
         run: pnpm --filter @exam-platform/database db:migrate:deploy
+        env:
+          DATABASE_URL: postgresql://ci_migrator:ci_migrator@localhost:5432/exam_platform?schema=public
+
+      - name: Verify runtime role can access migrated schema
+        run: |
+          PGPASSWORD=ci_runtime psql "postgresql://ci_runtime:ci_runtime@localhost:5432/exam_platform" -v ON_ERROR_STOP=1 -c 'SELECT COUNT(*) FROM "User"'
 
       - name: Typecheck workspaces
         run: pnpm typecheck
