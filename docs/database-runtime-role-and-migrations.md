@@ -6,7 +6,7 @@ The current setup is suitable for local development and CI, but it is not yet a 
 
 - `docker-compose.yml` starts PostgreSQL with the bootstrap `postgres` superuser and exposes that credential for local development.
 - The CI workflow connects to PostgreSQL as `postgres` and runs Prisma migrations with that connection.
-- The API environment schema currently exposes one required `DATABASE_URL`; there is no separate migration URL or runtime-role URL.
+- The API's required `DATABASE_URL` is the runtime connection string. The Prisma migration command can receive a different `DATABASE_URL` in its own process environment, so the migration credential need not be added to the API environment schema.
 - The Prisma schema lives in `packages/database/prisma/schema.prisma`.
 - The committed migrations currently do not enable production RLS policies. RLS integration tests create restricted roles and apply temporary policies dynamically.
 
