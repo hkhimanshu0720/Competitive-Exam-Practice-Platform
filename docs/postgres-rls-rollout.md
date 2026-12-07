@@ -11,7 +11,7 @@ The API has a transaction-scoped helper, `PrismaService.withOrganizationContext(
 | Table | Tenant relationship | Policy design |
 | --- | --- | --- |
 | `Membership` | Direct `organizationId` | Match current organization. Membership verification must run with the requested organization context; the membership query itself remains the authorization check. |
-| `Invitation` | Direct `organizationId` | Match current organization. |
+| `Invitation` | Direct `organizationId` | Match current organization for normal tenant operations. Pre-membership acceptance requires a separate fail-closed SELECT policy bound to authenticated `app.current_user_id`, exact `tokenHash = app.current_invitation_token_hash`, pending status, and unexpired invitation. |
 | `Question` | Nullable `organizationId`, `ownerType` | Permit PLATFORM rows plus ORGANIZATION rows matching current organization. Writes must also enforce owner type / organization consistency. |
 | `QuestionVersion` | Through `Question` | Restrict through parent question using `EXISTS`; ensure parent question policy is also enabled. |
 | `AuditLog` | Nullable `organizationId` | Tenant-scoped rows match current organization. Global/null rows need an explicit, narrow policy decision; do not make them visible to every tenant by default. |
@@ -33,7 +33,7 @@ The API has a transaction-scoped helper, `PrismaService.withOrganizationContext(
 Tenant context cannot be discovered safely by first querying tenant-protected rows with no context. The application has a few intentional bootstrap reads that must be covered by a separate authenticated-user context:
 
 - Organization discovery reads the signed-in user's own memberships before an organization is selected.
-- Invitation acceptance now uses a transaction-local authenticated user ID and SHA-256 invitation-token hash to discover exactly one matching invitation. After validating its email, status, expiry, and organization, the same transaction sets the verified organization context before membership checks and the atomic claim. Before RLS is enabled, add a policy that permits this bootstrap lookup only when `tokenHash = current_setting('app.current_invitation_token_hash', true)` and the authenticated user context is present. Never make all pending invitations visible when tenant context is absent.
+- Invitation acceptance now uses a transaction-local authenticated user ID and SHA-256 invitation-token hash to discover exactly one matching invitation. After validating its email, status, expiry, and organization, the same transaction sets the verified organization context before membership checks and the atomic claim. Before RLS is enabled, add a policy that permits this bootstrap lookup only when `tokenHash = current_setting('app.current_invitation_token_hash', true)` and the authenticated user context is present. Never make all pending invitations visible when tenant context is absent. The PostgreSQL integration suite exercises matching-token visibility and denial for wrong or missing token/user context with a test-only policy; this is not a production migration policy and is not enabled in production.
 - Attempt and result routes resolve an attempt's persisted assignment to discover its organization, while first verifying that the attempt belongs to the signed-in user.
 - Student history/dashboard first enumerate that student's attempts, then group assigned attempts by verified organization and read each group under its tenant context. Standalone practice attempts remain user-owned.
 
