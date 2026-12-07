@@ -11,17 +11,19 @@ export class InvitationsService {
   async create(organizationId: string, invitedById: string, emailInput: string, role: "STUDENT" | "FACULTY") {
     const email = emailInput.trim().toLowerCase();
     const existingUser = await this.prisma.user.findUnique({ where: { email }, select: { id: true } });
-    if (existingUser) {
-      const membership = await this.prisma.membership.findUnique({ where: { userId_organizationId: { userId: existingUser.id, organizationId } } });
-      if (membership) throw new ConflictException("This user is already a member of the organization");
-    }
-    const pending = await this.prisma.invitation.findFirst({ where: { organizationId, email, status: "PENDING", expiresAt: { gt: new Date() } } });
-    if (pending) throw new ConflictException("A pending invitation already exists for this email");
     const token = randomBytes(32).toString("base64url");
     const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
-    await this.prisma.invitation.create({ data: { organizationId, invitedById, email, role, tokenHash: digest(token), expiresAt } });
-    // Development-only token delivery. Replace with an email provider before production.
-    return { email, role, expiresAt, invitationToken: token };
+    return this.prisma.withOrganizationContext(organizationId, async tx => {
+      if (existingUser) {
+        const membership = await tx.membership.findUnique({ where: { userId_organizationId: { userId: existingUser.id, organizationId } } });
+        if (membership) throw new ConflictException("This user is already a member of the organization");
+      }
+      const pending = await tx.invitation.findFirst({ where: { organizationId, email, status: "PENDING", expiresAt: { gt: new Date() } } });
+      if (pending) throw new ConflictException("A pending invitation already exists for this email");
+      await tx.invitation.create({ data: { organizationId, invitedById, email, role, tokenHash: digest(token), expiresAt } });
+      // Development-only token delivery. Replace with an email provider before production.
+      return { email, role, expiresAt, invitationToken: token };
+    });
   }
 
   async accept(userId: string, token: string) {
