@@ -137,7 +137,7 @@ describeIfDatabase("nested test-content PostgreSQL row-level security", () => {
             AND t."organizationId" = current_setting('app.current_organization_id', true)
         ))
       `);
-      await admin.$executeRawUnsafe(`GRANT SELECT ON TABLE "Test", "TestVersion", "TestSection", "TestQuestion" TO ${roleName}`);
+      await admin.$executeRawUnsafe(`GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "Test", "TestVersion", "TestSection", "TestQuestion" TO ${roleName}`);
 
       await app.$transaction(async tx => {
         await tx.$executeRaw`SELECT set_config('app.current_organization_id', ${orgA}, true)`;
@@ -150,6 +150,55 @@ describeIfDatabase("nested test-content PostgreSQL row-level security", () => {
         expect(sections).toEqual([{ id: sectionA }]);
         expect(questions).toEqual([{ id: questionA }]);
       });
+
+      await app.$transaction(async tx => {
+        await tx.$executeRaw`SELECT set_config('app.current_organization_id', ${orgA}, true)`;
+        await tx.$executeRaw`
+          INSERT INTO "TestVersion" ("id", "testId", "version", "durationSecs", "totalMarks")
+          VALUES (${`rls-content-own-version-${suffix}`}, ${testA}, 2, 1800, 10)
+        `;
+        await tx.$executeRaw`
+          INSERT INTO "TestSection" ("id", "testVersionId", "title", "position")
+          VALUES (${`rls-content-own-section-${suffix}`}, ${versionA}, 'A write section', 2)
+        `;
+        await tx.$executeRaw`
+          INSERT INTO "TestQuestion" ("id", "sectionId", "questionId", "questionVersionId", "position", "marks", "negativeMarks")
+          VALUES (${`rls-content-own-question-${suffix}`}, ${sectionA}, 'question-own-${suffix}', 'question-version-own-${suffix}', 2, 1, 0)
+        `;
+        const hiddenVersionUpdate = await tx.$executeRaw`UPDATE "TestVersion" SET "durationSecs" = 1 WHERE id = ${versionB}`;
+        const hiddenSectionUpdate = await tx.$executeRaw`UPDATE "TestSection" SET title = 'tampered' WHERE id = ${sectionB}`;
+        const hiddenQuestionUpdate = await tx.$executeRaw`UPDATE "TestQuestion" SET position = 99 WHERE id = ${questionB}`;
+        const hiddenVersionDelete = await tx.$executeRaw`DELETE FROM "TestVersion" WHERE id = ${versionB}`;
+        const hiddenSectionDelete = await tx.$executeRaw`DELETE FROM "TestSection" WHERE id = ${sectionB}`;
+        const hiddenQuestionDelete = await tx.$executeRaw`DELETE FROM "TestQuestion" WHERE id = ${questionB}`;
+        expect([hiddenVersionUpdate, hiddenSectionUpdate, hiddenQuestionUpdate]).toEqual([0, 0, 0]);
+        expect([hiddenVersionDelete, hiddenSectionDelete, hiddenQuestionDelete]).toEqual([0, 0, 0]);
+        await tx.$executeRaw`DELETE FROM "TestQuestion" WHERE id = ${`rls-content-own-question-${suffix}`}`;
+        await tx.$executeRaw`DELETE FROM "TestSection" WHERE id = ${`rls-content-own-section-${suffix}`}`;
+        await tx.$executeRaw`DELETE FROM "TestVersion" WHERE id = ${`rls-content-own-version-${suffix}`}`;
+      });
+
+      await expect(app.$transaction(async tx => {
+        await tx.$executeRaw`SELECT set_config('app.current_organization_id', ${orgA}, true)`;
+        await tx.$executeRaw`
+          INSERT INTO "TestVersion" ("id", "testId", "version", "durationSecs", "totalMarks")
+          VALUES (${`rls-content-cross-version-${suffix}`}, ${testB}, 2, 1800, 10)
+        `;
+      })).rejects.toThrow();
+      await expect(app.$transaction(async tx => {
+        await tx.$executeRaw`SELECT set_config('app.current_organization_id', ${orgA}, true)`;
+        await tx.$executeRaw`
+          INSERT INTO "TestSection" ("id", "testVersionId", "title", "position")
+          VALUES (${`rls-content-cross-section-${suffix}`}, ${versionB}, 'Cross tenant', 2)
+        `;
+      })).rejects.toThrow();
+      await expect(app.$transaction(async tx => {
+        await tx.$executeRaw`SELECT set_config('app.current_organization_id', ${orgA}, true)`;
+        await tx.$executeRaw`
+          INSERT INTO "TestQuestion" ("id", "sectionId", "questionId", "questionVersionId", "position", "marks", "negativeMarks")
+          VALUES (${`rls-content-cross-question-${suffix}`}, ${sectionB}, 'question-cross-${suffix}', 'question-version-cross-${suffix}', 2, 1, 0)
+        `;
+      })).rejects.toThrow();
 
       await app.$transaction(async tx => {
         await tx.$executeRaw`SELECT set_config('app.current_organization_id', ${orgB}, true)`;
@@ -174,7 +223,7 @@ describeIfDatabase("nested test-content PostgreSQL row-level security", () => {
         await admin.$executeRawUnsafe(`ALTER TABLE "${tables[index]}" NO FORCE ROW LEVEL SECURITY`);
         await admin.$executeRawUnsafe(`ALTER TABLE "${tables[index]}" DISABLE ROW LEVEL SECURITY`);
       }
-      await admin.$executeRawUnsafe(`REVOKE SELECT ON TABLE "Test", "TestVersion", "TestSection", "TestQuestion" FROM ${roleName}`);
+      await admin.$executeRawUnsafe(`REVOKE SELECT, INSERT, UPDATE, DELETE ON TABLE "Test", "TestVersion", "TestSection", "TestQuestion" FROM ${roleName}`);
       await admin.testQuestion.deleteMany({ where: { id: { in: [questionA, questionB] } } });
       await admin.testSection.deleteMany({ where: { id: { in: [sectionA, sectionB] } } });
       await admin.testVersion.deleteMany({ where: { id: { in: [versionA, versionB] } } });
