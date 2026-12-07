@@ -688,4 +688,84 @@ describeIfDatabase("PostgreSQL row-level security integration", () => {
     }
   });
 
+
+  it("enforces organization isolation on the real Membership table", async () => {
+    const suffix = Date.now().toString();
+    const userA = `rls-member-a-${suffix}`;
+    const userB = `rls-member-b-${suffix}`;
+    const orgA = `rls-membership-org-a-${suffix}`;
+    const orgB = `rls-membership-org-b-${suffix}`;
+    const membershipA = `rls-membership-a-${suffix}`;
+    const membershipB = `rls-membership-b-${suffix}`;
+    const insertedForA = `rls-membership-insert-a-${suffix}`;
+    const policyName = "membership_org_isolation_integration";
+
+    await admin.user.createMany({ data: [
+      { id: userA, email: `rls-member-a-${suffix}@example.test`, passwordHash: "not-a-login", firstName: "Member A" },
+      { id: userB, email: `rls-member-b-${suffix}@example.test`, passwordHash: "not-a-login", firstName: "Member B" },
+    ] });
+    await admin.organization.createMany({ data: [
+      { id: orgA, name: "Membership Org A", slug: `rls-membership-a-${suffix}` },
+      { id: orgB, name: "Membership Org B", slug: `rls-membership-b-${suffix}` },
+    ] });
+    await admin.membership.createMany({ data: [
+      { id: membershipA, userId: userA, organizationId: orgA, role: "FACULTY" },
+      { id: membershipB, userId: userB, organizationId: orgB, role: "STUDENT" },
+    ] });
+
+    try {
+      await admin.$executeRawUnsafe('ALTER TABLE "Membership" ENABLE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe('ALTER TABLE "Membership" FORCE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe(`
+        CREATE POLICY "${policyName}" ON "Membership"
+        USING ("organizationId" = current_setting('app.current_organization_id', true))
+        WITH CHECK ("organizationId" = current_setting('app.current_organization_id', true))
+      `);
+      await admin.$executeRawUnsafe(`GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "Membership" TO ${roleName}`);
+
+      await app.$transaction(async tx => {
+        await tx.$executeRaw`SELECT set_config('app.current_organization_id', ${orgA}, true)`;
+        const visible = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM "Membership" WHERE id IN (${membershipA}, ${membershipB}) ORDER BY id
+        `;
+        expect(visible).toEqual([{ id: membershipA }]);
+
+        await tx.$executeRaw`
+          INSERT INTO "Membership" ("id", "userId", "organizationId", "role", "createdAt")
+          VALUES (${insertedForA}, ${userA}, ${orgA}, 'STUDENT'::"MembershipRole", CURRENT_TIMESTAMP)
+        `;
+        const hiddenUpdate = await tx.$executeRaw`
+          UPDATE "Membership" SET role = 'PLATFORM_ADMIN'::"MembershipRole" WHERE id = ${membershipB}
+        `;
+        const hiddenDelete = await tx.$executeRaw`DELETE FROM "Membership" WHERE id = ${membershipB}`;
+        expect(hiddenUpdate).toBe(0);
+        expect(hiddenDelete).toBe(0);
+      });
+
+      await expect(app.$transaction(async tx => {
+        await tx.$executeRaw`SELECT set_config('app.current_organization_id', ${orgA}, true)`;
+        await tx.$executeRaw`
+          INSERT INTO "Membership" ("id", "userId", "organizationId", "role", "createdAt")
+          VALUES (${`rls-membership-cross-${suffix}`}, ${userB}, ${orgB}, 'STUDENT'::"MembershipRole", CURRENT_TIMESTAMP)
+        `;
+      })).rejects.toThrow();
+
+      await app.$transaction(async tx => {
+        await tx.$executeRaw`SELECT set_config('app.current_organization_id', '', true)`;
+        const withoutContext = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM "Membership" WHERE id IN (${membershipA}, ${membershipB}, ${insertedForA})
+        `;
+        expect(withoutContext).toEqual([]);
+      });
+    } finally {
+      await admin.$executeRawUnsafe(`DROP POLICY IF EXISTS "${policyName}" ON "Membership"`);
+      await admin.$executeRawUnsafe('ALTER TABLE "Membership" NO FORCE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe('ALTER TABLE "Membership" DISABLE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe(`REVOKE SELECT, INSERT, UPDATE, DELETE ON TABLE "Membership" FROM ${roleName}`);
+      await admin.membership.deleteMany({ where: { id: { in: [membershipA, membershipB, insertedForA] } } });
+      await admin.organization.deleteMany({ where: { id: { in: [orgA, orgB] } } });
+      await admin.user.deleteMany({ where: { id: { in: [userA, userB] } } });
+    }
+  });
+
 });
