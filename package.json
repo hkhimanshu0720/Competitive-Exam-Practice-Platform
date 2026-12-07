@@ -9,7 +9,7 @@
     "build": "pnpm -r build",
     "lint": "pnpm -r lint",
     "typecheck": "pnpm -r typecheck"
-  }
+  },
   "pnpm": {
     "overrides": {
       "@typescript-eslint/parser": "8.74.0",
