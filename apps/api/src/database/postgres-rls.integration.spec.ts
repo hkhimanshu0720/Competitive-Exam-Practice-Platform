@@ -185,7 +185,7 @@ describeIfDatabase("PostgreSQL row-level security integration", () => {
       await admin.$executeRawUnsafe(`REVOKE SELECT, INSERT, UPDATE, DELETE ON TABLE "Question" FROM ${roleName}`);
       await admin.question.deleteMany({ where: { id: { in: [questionA, questionB, `rls-question-insert-a-${suffix}`] } } });
       await admin.organization.deleteMany({ where: { id: { in: [orgA, orgB] } } });
-      await admin.user.delete({ where: { id: userId } });
+      await admin.user.deleteMany({ where: { id: { in: [userId, otherUserId] } } });
     }
   });
 
@@ -732,7 +732,7 @@ describeIfDatabase("PostgreSQL row-level security integration", () => {
 
         await tx.$executeRaw`
           INSERT INTO "Membership" ("id", "userId", "organizationId", "role", "createdAt")
-          VALUES (${insertedForA}, ${userA}, ${orgA}, 'STUDENT'::"MembershipRole", CURRENT_TIMESTAMP)
+          VALUES (${insertedForA}, ${userB}, ${orgA}, 'STUDENT'::"MembershipRole", CURRENT_TIMESTAMP)
         `;
         const hiddenUpdate = await tx.$executeRaw`
           UPDATE "Membership" SET role = 'PLATFORM_ADMIN'::"MembershipRole" WHERE id = ${membershipB}
@@ -765,6 +765,175 @@ describeIfDatabase("PostgreSQL row-level security integration", () => {
       await admin.membership.deleteMany({ where: { id: { in: [membershipA, membershipB, insertedForA] } } });
       await admin.organization.deleteMany({ where: { id: { in: [orgA, orgB] } } });
       await admin.user.deleteMany({ where: { id: { in: [userA, userB] } } });
+    }
+  });
+
+
+  it("enforces organization isolation on the real AuditLog table", async () => {
+    const suffix = Date.now().toString();
+    const userId = `rls-audit-user-${suffix}`;
+    const orgA = `rls-audit-org-a-${suffix}`;
+    const orgB = `rls-audit-org-b-${suffix}`;
+    const logA = `rls-audit-a-${suffix}`;
+    const logB = `rls-audit-b-${suffix}`;
+    const globalLog = `rls-audit-global-${suffix}`;
+    const policyName = "audit_log_org_isolation_integration";
+
+    await admin.user.create({ data: {
+      id: userId, email: `rls-audit-${suffix}@example.test`,
+      passwordHash: "not-a-login", firstName: "Audit Actor",
+    } });
+    await admin.organization.createMany({ data: [
+      { id: orgA, name: "Audit Org A", slug: `rls-audit-a-${suffix}` },
+      { id: orgB, name: "Audit Org B", slug: `rls-audit-b-${suffix}` },
+    ] });
+    await admin.auditLog.createMany({ data: [
+      { id: logA, organizationId: orgA, actorId: userId, action: "TEST_A", resourceType: "Test" },
+      { id: logB, organizationId: orgB, actorId: userId, action: "TEST_B", resourceType: "Test" },
+      { id: globalLog, organizationId: null, actorId: userId, action: "GLOBAL_TEST", resourceType: "User" },
+    ] });
+
+    try {
+      await admin.$executeRawUnsafe('ALTER TABLE "AuditLog" ENABLE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe('ALTER TABLE "AuditLog" FORCE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe(`
+        CREATE POLICY "${policyName}" ON "AuditLog"
+        USING ("organizationId" = current_setting('app.current_organization_id', true))
+        WITH CHECK ("organizationId" = current_setting('app.current_organization_id', true))
+      `);
+      await admin.$executeRawUnsafe(`GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "AuditLog" TO ${roleName}`);
+
+      await app.$transaction(async tx => {
+        await tx.$executeRaw`SELECT set_config('app.current_organization_id', ${orgA}, true)`;
+        const visible = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM "AuditLog" WHERE id IN (${logA}, ${logB}, ${globalLog}) ORDER BY id
+        `;
+        expect(visible).toEqual([{ id: logA }]);
+        const hiddenUpdate = await tx.$executeRaw`
+          UPDATE "AuditLog" SET action = 'TAMPERED' WHERE id = ${logB}
+        `;
+        const hiddenDelete = await tx.$executeRaw`DELETE FROM "AuditLog" WHERE id = ${logB}`;
+        expect(hiddenUpdate).toBe(0);
+        expect(hiddenDelete).toBe(0);
+      });
+
+      await expect(app.$transaction(async tx => {
+        await tx.$executeRaw`SELECT set_config('app.current_organization_id', ${orgA}, true)`;
+        await tx.$executeRaw`
+          INSERT INTO "AuditLog" ("id", "organizationId", "actorId", "action", "resourceType", "createdAt")
+          VALUES (${`rls-audit-cross-${suffix}`}, ${orgB}, ${userId}, 'CROSS_TENANT', 'Test', CURRENT_TIMESTAMP)
+        `;
+      })).rejects.toThrow();
+
+      await app.$transaction(async tx => {
+        await tx.$executeRaw`SELECT set_config('app.current_organization_id', '', true)`;
+        const withoutContext = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM "AuditLog" WHERE id IN (${logA}, ${logB}, ${globalLog})
+        `;
+        expect(withoutContext).toEqual([]);
+      });
+    } finally {
+      await admin.$executeRawUnsafe(`DROP POLICY IF EXISTS "${policyName}" ON "AuditLog"`);
+      await admin.$executeRawUnsafe('ALTER TABLE "AuditLog" NO FORCE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe('ALTER TABLE "AuditLog" DISABLE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe(`REVOKE SELECT, INSERT, UPDATE, DELETE ON TABLE "AuditLog" FROM ${roleName}`);
+      await admin.auditLog.deleteMany({ where: { id: { in: [logA, logB, globalLog] } } });
+      await admin.organization.deleteMany({ where: { id: { in: [orgA, orgB] } } });
+      await admin.user.delete({ where: { id: userId } });
+    }
+  });
+
+
+  it("limits invitation bootstrap reads to the authenticated user and matching token hash", async () => {
+    const suffix = Date.now().toString();
+    const userId = `rls-inviter-${suffix}`;
+    const otherUserId = `rls-other-inviter-${suffix}`;
+    const organizationId = `rls-invitation-org-${suffix}`;
+    const invitationId = `rls-invitation-${suffix}`;
+    const tokenHash = `a${suffix.padEnd(63, "b").slice(0, 63)}`;
+    const policyName = "invitation_token_bootstrap_integration";
+
+    await admin.user.createMany({ data: [
+      { id: userId, email: "student@example.test", passwordHash: "not-a-login", firstName: "RLS Invitation" },
+      { id: otherUserId, email: "other@example.test", passwordHash: "not-a-login", firstName: "Other User" },
+    ] });
+    await admin.organization.create({
+      data: { id: organizationId, name: "RLS Invitation Org", slug: `rls-invitation-${suffix}` },
+    });
+    await admin.invitation.create({
+      data: {
+        id: invitationId,
+        organizationId,
+        email: "student@example.test",
+        role: "STUDENT",
+        tokenHash,
+        invitedById: userId,
+        expiresAt: new Date(Date.now() + 60_000),
+      },
+    });
+
+    try {
+      await admin.$executeRawUnsafe('ALTER TABLE "Invitation" ENABLE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe('ALTER TABLE "Invitation" FORCE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe(`
+        CREATE POLICY "${policyName}" ON "Invitation"
+        FOR SELECT
+        USING (
+          EXISTS (
+            SELECT 1 FROM "User" u
+            WHERE u.id = NULLIF(current_setting('app.current_user_id', true), '')
+              AND lower(u.email) = lower("Invitation"."email")
+          )
+          AND "tokenHash" = NULLIF(current_setting('app.current_invitation_token_hash', true), '')
+          AND "status" = 'PENDING'::"InvitationStatus"
+          AND "expiresAt" > CURRENT_TIMESTAMP
+        )
+      `);
+      await admin.$executeRawUnsafe(`GRANT SELECT ON TABLE "Invitation", "User" TO ${roleName}`);
+
+      await app.$transaction(async tx => {
+        await tx.$executeRaw`SELECT set_config('app.current_user_id', ${userId}, true)`;
+        await tx.$executeRaw`SELECT set_config('app.current_invitation_token_hash', ${tokenHash}, true)`;
+        const matching = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM "Invitation" WHERE id = ${invitationId}
+        `;
+        expect(matching).toEqual([{ id: invitationId }]);
+
+        await tx.$executeRaw`SELECT set_config('app.current_invitation_token_hash', 'wrong-token-hash', true)`;
+        const wrongToken = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM "Invitation" WHERE id = ${invitationId}
+        `;
+        expect(wrongToken).toEqual([]);
+
+        await tx.$executeRaw`SELECT set_config('app.current_invitation_token_hash', ${tokenHash}, true)`;
+        await tx.$executeRaw`SELECT set_config('app.current_user_id', ${otherUserId}, true)`;
+        const wrongUser = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM "Invitation" WHERE id = ${invitationId}
+        `;
+        expect(wrongUser).toEqual([]);
+
+        await tx.$executeRaw`SELECT set_config('app.current_user_id', '', true)`;
+        const missingUser = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM "Invitation" WHERE id = ${invitationId}
+        `;
+        expect(missingUser).toEqual([]);
+      });
+
+      await app.$transaction(async tx => {
+        await tx.$executeRaw`SELECT set_config('app.current_user_id', ${userId}, true)`;
+        const missingToken = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM "Invitation" WHERE id = ${invitationId}
+        `;
+        expect(missingToken).toEqual([]);
+      });
+    } finally {
+      await admin.$executeRawUnsafe(`DROP POLICY IF EXISTS "${policyName}" ON "Invitation"`);
+      await admin.$executeRawUnsafe('ALTER TABLE "Invitation" NO FORCE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe('ALTER TABLE "Invitation" DISABLE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe(`REVOKE SELECT ON TABLE "Invitation", "User" FROM ${roleName}`);
+      await admin.invitation.deleteMany({ where: { id: invitationId } });
+      await admin.organization.delete({ where: { id: organizationId } });
+      await admin.user.delete({ where: { id: userId } });
     }
   });
 
