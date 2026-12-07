@@ -732,7 +732,7 @@ describeIfDatabase("PostgreSQL row-level security integration", () => {
 
         await tx.$executeRaw`
           INSERT INTO "Membership" ("id", "userId", "organizationId", "role", "createdAt")
-          VALUES (${insertedForA}, ${userA}, ${orgA}, 'STUDENT'::"MembershipRole", CURRENT_TIMESTAMP)
+          VALUES (${insertedForA}, ${userB}, ${orgA}, 'STUDENT'::"MembershipRole", CURRENT_TIMESTAMP)
         `;
         const hiddenUpdate = await tx.$executeRaw`
           UPDATE "Membership" SET role = 'PLATFORM_ADMIN'::"MembershipRole" WHERE id = ${membershipB}
