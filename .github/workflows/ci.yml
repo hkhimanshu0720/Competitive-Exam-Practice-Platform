@@ -73,47 +73,34 @@ jobs:
             GRANT USAGE, SELECT ON SEQUENCES TO ci_runtime;
           SQL
           PGPASSWORD=postgres psql "postgresql://postgres:postgres@localhost:5432/exam_platform" -v ON_ERROR_STOP=1 <<'SQL'
-          DO $
-          DECLARE
-            runtime_oid oid;
-            migrator_oid oid;
-          BEGIN
-            SELECT oid INTO runtime_oid FROM pg_roles WHERE rolname = 'ci_runtime';
-            SELECT oid INTO migrator_oid FROM pg_roles WHERE rolname = 'ci_migrator';
-            IF runtime_oid IS NULL OR migrator_oid IS NULL THEN
-              RAISE EXCEPTION 'Expected restricted CI database roles were not created';
-            END IF;
-            IF EXISTS (
-              SELECT 1 FROM pg_roles
-              WHERE oid IN (runtime_oid, migrator_oid)
-                AND (rolsuper OR rolbypassrls)
-            ) THEN
-              RAISE EXCEPTION 'CI migration/runtime roles must not be superusers or bypass RLS';
-            END IF;
-            IF EXISTS (
-              SELECT 1 FROM pg_class
-              WHERE relnamespace = 'public'::regnamespace
-                AND relkind IN ('r', 'p')
-                AND relowner = runtime_oid
-            ) THEN
-              RAISE EXCEPTION 'Runtime role must not own application tables';
-            END IF;
-            IF EXISTS (
-              SELECT 1 FROM pg_class
-              WHERE relnamespace = 'public'::regnamespace
-                AND relkind IN ('r', 'p')
-                AND (
-                  NOT has_table_privilege('ci_runtime', oid, 'SELECT')
-                  OR NOT has_table_privilege('ci_runtime', oid, 'INSERT')
-                  OR NOT has_table_privilege('ci_runtime', oid, 'UPDATE')
-                  OR NOT has_table_privilege('ci_runtime', oid, 'DELETE')
-                )
-            ) THEN
-              RAISE EXCEPTION 'Runtime role is missing required table privileges';
-            END IF;
-          END $;
-          SQL
-
+          ROLE_CHECK=$(PGPASSWORD=postgres psql "postgresql://postgres:postgres@localhost:5432/exam_platform" -v ON_ERROR_STOP=1 -Atc "
+            SELECT
+              COUNT(*) = 2
+              AND bool_and(NOT rolsuper AND NOT rolbypassrls)
+              AND NOT EXISTS (
+                SELECT 1 FROM pg_class
+                WHERE relnamespace = 'public'::regnamespace
+                  AND relkind IN ('r', 'p')
+                  AND relowner = (SELECT oid FROM pg_roles WHERE rolname = 'ci_runtime')
+              )
+              AND NOT EXISTS (
+                SELECT 1 FROM pg_class
+                WHERE relnamespace = 'public'::regnamespace
+                  AND relkind IN ('r', 'p')
+                  AND (
+                    NOT has_table_privilege('ci_runtime', oid, 'SELECT')
+                    OR NOT has_table_privilege('ci_runtime', oid, 'INSERT')
+                    OR NOT has_table_privilege('ci_runtime', oid, 'UPDATE')
+                    OR NOT has_table_privilege('ci_runtime', oid, 'DELETE')
+                  )
+              )
+            FROM pg_roles
+            WHERE rolname IN ('ci_migrator', 'ci_runtime');
+          ")
+          if [[ "$ROLE_CHECK" != "t" ]]; then
+            echo "Restricted database role verification failed" >&2
+            exit 1
+          fi
       - name: Apply database migrations as restricted migration role
         shell: bash
         run: |
