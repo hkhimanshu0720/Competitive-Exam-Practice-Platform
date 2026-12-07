@@ -48,12 +48,22 @@ jobs:
       - name: Generate Prisma client
         run: pnpm --filter @exam-platform/database db:generate
 
-      # CI-only credentials. Production credentials must come from the deployment secret manager.
+      # Ephemeral CI-only credentials; never reuse these values outside this job.
       - name: Provision restricted database roles
+        shell: bash
         run: |
-          PGPASSWORD=postgres psql "postgresql://postgres:postgres@localhost:5432/exam_platform" -v ON_ERROR_STOP=1 <<'SQL'
-          CREATE ROLE ci_migrator LOGIN PASSWORD 'ci_migrator' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT;
-          CREATE ROLE ci_runtime LOGIN PASSWORD 'ci_runtime' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+          set -euo pipefail
+          MIGRATOR_PASSWORD="$(openssl rand -hex 32)"
+          RUNTIME_PASSWORD="$(openssl rand -hex 32)"
+          echo "::add-mask::$MIGRATOR_PASSWORD"
+          echo "::add-mask::$RUNTIME_PASSWORD"
+          {
+            echo "MIGRATOR_PASSWORD=$MIGRATOR_PASSWORD"
+            echo "RUNTIME_PASSWORD=$RUNTIME_PASSWORD"
+          } >> "$GITHUB_ENV"
+          PGPASSWORD=postgres psql "postgresql://postgres:postgres@localhost:5432/exam_platform" -v ON_ERROR_STOP=1 -v migrator_password="$MIGRATOR_PASSWORD" -v runtime_password="$RUNTIME_PASSWORD" <<'SQL'
+          CREATE ROLE ci_migrator LOGIN PASSWORD :'migrator_password' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT;
+          CREATE ROLE ci_runtime LOGIN PASSWORD :'runtime_password' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
           GRANT CONNECT ON DATABASE exam_platform TO ci_migrator, ci_runtime;
           GRANT USAGE, CREATE ON SCHEMA public TO ci_migrator;
           GRANT USAGE ON SCHEMA public TO ci_runtime;
@@ -65,13 +75,14 @@ jobs:
           PGPASSWORD=postgres psql "postgresql://postgres:postgres@localhost:5432/exam_platform" -v ON_ERROR_STOP=1 -c "SELECT rolname, rolsuper, rolbypassrls FROM pg_roles WHERE rolname IN ('ci_migrator', 'ci_runtime') AND NOT rolsuper AND NOT rolbypassrls ORDER BY rolname"
 
       - name: Apply database migrations as restricted migration role
-        run: pnpm --filter @exam-platform/database db:migrate:deploy
-        env:
-          DATABASE_URL: postgresql://ci_migrator:ci_migrator@localhost:5432/exam_platform?schema=public
+        shell: bash
+        run: |
+          DATABASE_URL="postgresql://ci_migrator:${MIGRATOR_PASSWORD}@localhost:5432/exam_platform?schema=public" pnpm --filter @exam-platform/database db:migrate:deploy
 
       - name: Verify runtime role can access migrated schema
+        shell: bash
         run: |
-          PGPASSWORD=ci_runtime psql "postgresql://ci_runtime:ci_runtime@localhost:5432/exam_platform" -v ON_ERROR_STOP=1 -c 'SELECT COUNT(*) FROM "User"'
+          PGPASSWORD="$RUNTIME_PASSWORD" psql "postgresql://ci_runtime:$RUNTIME_PASSWORD@localhost:5432/exam_platform" -v ON_ERROR_STOP=1 -c 'SELECT COUNT(*) FROM "User"'
 
       - name: Typecheck workspaces
         run: pnpm typecheck
