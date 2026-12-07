@@ -43,6 +43,23 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     }, options);
   }
 
+  withInvitationTokenContext<T>(
+    userId: string,
+    tokenHash: string,
+    work: (tx: Prisma.TransactionClient) => Promise<T>,
+  ): Promise<T> {
+    if (!userId || userId.trim() !== userId || !tokenHash || !/^[a-f0-9]{64}$/.test(tokenHash)) {
+      throw new Error("A valid user ID and invitation token hash are required");
+    }
+
+    return this.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT set_config('app.current_user_id', ${userId}, true)`;
+      await tx.$executeRaw`SELECT set_config('app.current_organization_id', '', true)`;
+      await tx.$executeRaw`SELECT set_config('app.current_invitation_token_hash', ${tokenHash}, true)`;
+      return work(tx);
+    });
+  }
+
   withOrganizationContext<T>(
     organizationId: string,
     work: (tx: Prisma.TransactionClient) => Promise<T>,
