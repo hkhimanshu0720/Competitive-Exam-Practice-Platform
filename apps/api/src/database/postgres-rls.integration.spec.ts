@@ -185,7 +185,7 @@ describeIfDatabase("PostgreSQL row-level security integration", () => {
       await admin.$executeRawUnsafe(`REVOKE SELECT, INSERT, UPDATE, DELETE ON TABLE "Question" FROM ${roleName}`);
       await admin.question.deleteMany({ where: { id: { in: [questionA, questionB, `rls-question-insert-a-${suffix}`] } } });
       await admin.organization.deleteMany({ where: { id: { in: [orgA, orgB] } } });
-      await admin.user.delete({ where: { id: userId } });
+      await admin.user.deleteMany({ where: { id: { in: [userId, otherUserId] } } });
     }
   });
 
@@ -847,14 +847,16 @@ describeIfDatabase("PostgreSQL row-level security integration", () => {
   it("limits invitation bootstrap reads to the authenticated user and matching token hash", async () => {
     const suffix = Date.now().toString();
     const userId = `rls-inviter-${suffix}`;
+    const otherUserId = `rls-other-inviter-${suffix}`;
     const organizationId = `rls-invitation-org-${suffix}`;
     const invitationId = `rls-invitation-${suffix}`;
     const tokenHash = `a${suffix.padEnd(63, "b").slice(0, 63)}`;
     const policyName = "invitation_token_bootstrap_integration";
 
-    await admin.user.create({
-      data: { id: userId, email: `rls-inviter-${suffix}@example.test`, passwordHash: "not-a-login", firstName: "RLS Invitation" },
-    });
+    await admin.user.createMany({ data: [
+      { id: userId, email: "student@example.test", passwordHash: "not-a-login", firstName: "RLS Invitation" },
+      { id: otherUserId, email: "other@example.test", passwordHash: "not-a-login", firstName: "Other User" },
+    ] });
     await admin.organization.create({
       data: { id: organizationId, name: "RLS Invitation Org", slug: `rls-invitation-${suffix}` },
     });
@@ -877,13 +879,17 @@ describeIfDatabase("PostgreSQL row-level security integration", () => {
         CREATE POLICY "${policyName}" ON "Invitation"
         FOR SELECT
         USING (
-          NULLIF(current_setting('app.current_user_id', true), '') IS NOT NULL
+          EXISTS (
+            SELECT 1 FROM "User" u
+            WHERE u.id = NULLIF(current_setting('app.current_user_id', true), '')
+              AND lower(u.email) = lower("Invitation"."email")
+          )
           AND "tokenHash" = NULLIF(current_setting('app.current_invitation_token_hash', true), '')
           AND "status" = 'PENDING'::"InvitationStatus"
           AND "expiresAt" > CURRENT_TIMESTAMP
         )
       `);
-      await admin.$executeRawUnsafe(`GRANT SELECT ON TABLE "Invitation" TO ${roleName}`);
+      await admin.$executeRawUnsafe(`GRANT SELECT ON TABLE "Invitation", "User" TO ${roleName}`);
 
       await app.$transaction(async tx => {
         await tx.$executeRaw`SELECT set_config('app.current_user_id', ${userId}, true)`;
@@ -900,6 +906,12 @@ describeIfDatabase("PostgreSQL row-level security integration", () => {
         expect(wrongToken).toEqual([]);
 
         await tx.$executeRaw`SELECT set_config('app.current_invitation_token_hash', ${tokenHash}, true)`;
+        await tx.$executeRaw`SELECT set_config('app.current_user_id', ${otherUserId}, true)`;
+        const wrongUser = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM "Invitation" WHERE id = ${invitationId}
+        `;
+        expect(wrongUser).toEqual([]);
+
         await tx.$executeRaw`SELECT set_config('app.current_user_id', '', true)`;
         const missingUser = await tx.$queryRaw<Array<{ id: string }>>`
           SELECT id FROM "Invitation" WHERE id = ${invitationId}
@@ -918,7 +930,7 @@ describeIfDatabase("PostgreSQL row-level security integration", () => {
       await admin.$executeRawUnsafe(`DROP POLICY IF EXISTS "${policyName}" ON "Invitation"`);
       await admin.$executeRawUnsafe('ALTER TABLE "Invitation" NO FORCE ROW LEVEL SECURITY');
       await admin.$executeRawUnsafe('ALTER TABLE "Invitation" DISABLE ROW LEVEL SECURITY');
-      await admin.$executeRawUnsafe(`REVOKE SELECT ON TABLE "Invitation" FROM ${roleName}`);
+      await admin.$executeRawUnsafe(`REVOKE SELECT ON TABLE "Invitation", "User" FROM ${roleName}`);
       await admin.invitation.deleteMany({ where: { id: invitationId } });
       await admin.organization.delete({ where: { id: organizationId } });
       await admin.user.delete({ where: { id: userId } });
