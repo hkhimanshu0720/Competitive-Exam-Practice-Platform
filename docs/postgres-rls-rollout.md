@@ -33,6 +33,7 @@ The API has a transaction-scoped helper, `PrismaService.withOrganizationContext(
 Tenant context cannot be discovered safely by first querying tenant-protected rows with no context. The application has a few intentional bootstrap reads that must be covered by a separate authenticated-user context:
 
 - Organization discovery reads the signed-in user's own memberships before an organization is selected.
+- Invitation acceptance uses the high-entropy invitation token as a bearer capability to discover the invitation's organization before membership is created. The current service still performs this lookup without a tenant transaction; before RLS is enabled, replace it with a narrowly scoped token-hash bootstrap mechanism (for example, a transaction-local token-hash setting and a policy that exposes only the matching pending invitation), then re-read and claim the invitation inside user + organization context. Never make all pending invitations visible when tenant context is absent.
 - Attempt and result routes resolve an attempt's persisted assignment to discover its organization, while first verifying that the attempt belongs to the signed-in user.
 - Student history/dashboard first enumerate that student's attempts, then group assigned attempts by verified organization and read each group under its tenant context. Standalone practice attempts remain user-owned.
 
