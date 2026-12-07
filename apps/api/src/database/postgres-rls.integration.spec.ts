@@ -768,4 +768,79 @@ describeIfDatabase("PostgreSQL row-level security integration", () => {
     }
   });
 
+
+  it("enforces organization isolation on the real AuditLog table", async () => {
+    const suffix = Date.now().toString();
+    const userId = `rls-audit-user-${suffix}`;
+    const orgA = `rls-audit-org-a-${suffix}`;
+    const orgB = `rls-audit-org-b-${suffix}`;
+    const logA = `rls-audit-a-${suffix}`;
+    const logB = `rls-audit-b-${suffix}`;
+    const globalLog = `rls-audit-global-${suffix}`;
+    const policyName = "audit_log_org_isolation_integration";
+
+    await admin.user.create({ data: {
+      id: userId, email: `rls-audit-${suffix}@example.test`,
+      passwordHash: "not-a-login", firstName: "Audit Actor",
+    } });
+    await admin.organization.createMany({ data: [
+      { id: orgA, name: "Audit Org A", slug: `rls-audit-a-${suffix}` },
+      { id: orgB, name: "Audit Org B", slug: `rls-audit-b-${suffix}` },
+    ] });
+    await admin.auditLog.createMany({ data: [
+      { id: logA, organizationId: orgA, actorId: userId, action: "TEST_A", resourceType: "Test" },
+      { id: logB, organizationId: orgB, actorId: userId, action: "TEST_B", resourceType: "Test" },
+      { id: globalLog, organizationId: null, actorId: userId, action: "GLOBAL_TEST", resourceType: "User" },
+    ] });
+
+    try {
+      await admin.$executeRawUnsafe('ALTER TABLE "AuditLog" ENABLE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe('ALTER TABLE "AuditLog" FORCE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe(`
+        CREATE POLICY "${policyName}" ON "AuditLog"
+        USING ("organizationId" = current_setting('app.current_organization_id', true))
+        WITH CHECK ("organizationId" = current_setting('app.current_organization_id', true))
+      `);
+      await admin.$executeRawUnsafe(`GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "AuditLog" TO ${roleName}`);
+
+      await app.$transaction(async tx => {
+        await tx.$executeRaw`SELECT set_config('app.current_organization_id', ${orgA}, true)`;
+        const visible = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM "AuditLog" WHERE id IN (${logA}, ${logB}, ${globalLog}) ORDER BY id
+        `;
+        expect(visible).toEqual([{ id: logA }]);
+        const hiddenUpdate = await tx.$executeRaw`
+          UPDATE "AuditLog" SET action = 'TAMPERED' WHERE id = ${logB}
+        `;
+        const hiddenDelete = await tx.$executeRaw`DELETE FROM "AuditLog" WHERE id = ${logB}`;
+        expect(hiddenUpdate).toBe(0);
+        expect(hiddenDelete).toBe(0);
+      });
+
+      await expect(app.$transaction(async tx => {
+        await tx.$executeRaw`SELECT set_config('app.current_organization_id', ${orgA}, true)`;
+        await tx.$executeRaw`
+          INSERT INTO "AuditLog" ("id", "organizationId", "actorId", "action", "resourceType", "createdAt")
+          VALUES (${`rls-audit-cross-${suffix}`}, ${orgB}, ${userId}, 'CROSS_TENANT', 'Test', CURRENT_TIMESTAMP)
+        `;
+      })).rejects.toThrow();
+
+      await app.$transaction(async tx => {
+        await tx.$executeRaw`SELECT set_config('app.current_organization_id', '', true)`;
+        const withoutContext = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM "AuditLog" WHERE id IN (${logA}, ${logB}, ${globalLog})
+        `;
+        expect(withoutContext).toEqual([]);
+      });
+    } finally {
+      await admin.$executeRawUnsafe(`DROP POLICY IF EXISTS "${policyName}" ON "AuditLog"`);
+      await admin.$executeRawUnsafe('ALTER TABLE "AuditLog" NO FORCE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe('ALTER TABLE "AuditLog" DISABLE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe(`REVOKE SELECT, INSERT, UPDATE, DELETE ON TABLE "AuditLog" FROM ${roleName}`);
+      await admin.auditLog.deleteMany({ where: { id: { in: [logA, logB, globalLog] } } });
+      await admin.organization.deleteMany({ where: { id: { in: [orgA, orgB] } } });
+      await admin.user.delete({ where: { id: userId } });
+    }
+  });
+
 });
