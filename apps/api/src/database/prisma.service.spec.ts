@@ -65,4 +65,42 @@ describe("PrismaService.withOrganizationContext", () => {
     expect(() => service.withOrganizationContext("", jest.fn())).toThrow("A valid organization ID is required");
     expect(prisma.$transaction).not.toHaveBeenCalled();
   });
+
+  it("sets user, empty tenant, and invitation token hash in one transaction", async () => {
+    const events: string[] = [];
+    const tx = {
+      $executeRaw: jest.fn().mockImplementation(async () => {
+        events.push("set-context");
+        return 1;
+      }),
+    };
+    const prisma = {
+      $transaction: jest.fn(async (callback: (client: typeof tx) => Promise<unknown>) => {
+        events.push("begin");
+        const result = await callback(tx);
+        events.push("commit");
+        return result;
+      }),
+    };
+    const service = new PrismaService();
+    Object.assign(service, prisma);
+    const work = jest.fn(async () => "invitation-scoped");
+
+    await expect(service.withInvitationTokenContext("user-123", "a".repeat(64), work)).resolves.toBe("invitation-scoped");
+
+    expect(tx.$executeRaw).toHaveBeenCalledTimes(3);
+    expect(work).toHaveBeenCalledWith(tx);
+    expect(events).toEqual(["begin", "set-context", "set-context", "set-context", "commit"]);
+  });
+
+  it("rejects malformed invitation token hashes before opening a transaction", async () => {
+    const prisma = { $transaction: jest.fn() };
+    const service = new PrismaService();
+    Object.assign(service, prisma);
+
+    expect(() => service.withInvitationTokenContext("user-123", "not-a-hash", jest.fn()))
+      .toThrow("A valid user ID and invitation token hash are required");
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
 });
