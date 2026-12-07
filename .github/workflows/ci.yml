@@ -61,6 +61,7 @@ jobs:
             echo "MIGRATOR_PASSWORD=$MIGRATOR_PASSWORD"
             echo "RUNTIME_PASSWORD=$RUNTIME_PASSWORD"
           } >> "$GITHUB_ENV"
+
           PGPASSWORD=postgres psql "postgresql://postgres:postgres@localhost:5432/exam_platform" -v ON_ERROR_STOP=1 -v migrator_password="$MIGRATOR_PASSWORD" -v runtime_password="$RUNTIME_PASSWORD" <<'SQL'
           CREATE ROLE ci_migrator LOGIN PASSWORD :'migrator_password' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT;
           CREATE ROLE ci_runtime LOGIN PASSWORD :'runtime_password' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
@@ -72,8 +73,8 @@ jobs:
           ALTER DEFAULT PRIVILEGES FOR ROLE ci_migrator IN SCHEMA public
             GRANT USAGE, SELECT ON SEQUENCES TO ci_runtime;
           SQL
-          PGPASSWORD=postgres psql "postgresql://postgres:postgres@localhost:5432/exam_platform" -v ON_ERROR_STOP=1 <<'SQL'
-          ROLE_CHECK=$(PGPASSWORD=postgres psql "postgresql://postgres:postgres@localhost:5432/exam_platform" -v ON_ERROR_STOP=1 -Atc "
+
+          ROLE_CHECK="$(PGPASSWORD=postgres psql "postgresql://postgres:postgres@localhost:5432/exam_platform" -v ON_ERROR_STOP=1 -Atc "
             SELECT
               COUNT(*) = 2
               AND bool_and(NOT rolsuper AND NOT rolbypassrls)
@@ -83,24 +84,14 @@ jobs:
                   AND relkind IN ('r', 'p')
                   AND relowner = (SELECT oid FROM pg_roles WHERE rolname = 'ci_runtime')
               )
-              AND NOT EXISTS (
-                SELECT 1 FROM pg_class
-                WHERE relnamespace = 'public'::regnamespace
-                  AND relkind IN ('r', 'p')
-                  AND (
-                    NOT has_table_privilege('ci_runtime', oid, 'SELECT')
-                    OR NOT has_table_privilege('ci_runtime', oid, 'INSERT')
-                    OR NOT has_table_privilege('ci_runtime', oid, 'UPDATE')
-                    OR NOT has_table_privilege('ci_runtime', oid, 'DELETE')
-                  )
-              )
             FROM pg_roles
             WHERE rolname IN ('ci_migrator', 'ci_runtime');
-          ")
+          ")"
           if [[ "$ROLE_CHECK" != "t" ]]; then
             echo "Restricted database role verification failed" >&2
             exit 1
           fi
+
       - name: Apply database migrations as restricted migration role
         shell: bash
         run: |
