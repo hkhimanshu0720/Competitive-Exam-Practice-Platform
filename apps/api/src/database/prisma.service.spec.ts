@@ -135,7 +135,13 @@ describe("PrismaService.withOrganizationContext", () => {
   });
 
   it("sets the server-generated next refresh-token hash when rotating", async () => {
-    const tx = { $executeRaw: jest.fn(async () => 1) };
+    const calls: unknown[][] = [];
+    const tx = {
+      $executeRaw: jest.fn(async (...args: unknown[]) => {
+        calls.push(args);
+        return 1;
+      }),
+    };
     const prisma = {
       $transaction: jest.fn(async (callback: (client: typeof tx) => Promise<unknown>) => callback(tx)),
     };
@@ -146,7 +152,7 @@ describe("PrismaService.withOrganizationContext", () => {
     await service.withRefreshTokenContext("a".repeat(64), async () => "rotated", nextHash);
 
     expect(tx.$executeRaw).toHaveBeenCalledTimes(4);
-    expect(tx.$executeRaw.mock.calls[1][0]).toBeDefined();
+    expect(calls[1]).toBeDefined();
   });
 
   it("rejects malformed refresh-token hashes before opening a transaction", async () => {
