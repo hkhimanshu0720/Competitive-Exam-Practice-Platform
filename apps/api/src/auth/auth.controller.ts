@@ -13,7 +13,9 @@ function readCookie(request: Request, name: string): string | undefined {
   if (!header) return undefined;
   const prefix = `${name}=`;
   const value = header.split(";").map((part) => part.trim()).find((part) => part.startsWith(prefix));
-  return value ? decodeURIComponent(value.slice(prefix.length)) : undefined;
+  // Refresh tokens are base64url and access tokens are JWTs; neither needs URI decoding.
+  // Keep malformed percent-escapes as invalid credentials rather than throwing a URIError.
+  return value ? value.slice(prefix.length) : undefined;
 }
 
 @Controller("auth")
