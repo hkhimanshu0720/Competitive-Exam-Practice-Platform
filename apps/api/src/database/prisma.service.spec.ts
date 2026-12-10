@@ -31,8 +31,8 @@ describe("PrismaService.withOrganizationContext", () => {
     expect(events).toEqual(["begin", "set-tenant", "work", "commit"]);
   });
 
-  it("sets authenticated user and optional organization context in the same transaction", async () => {
-    const calls: unknown[] = [];
+  it("sets authenticated user and verified organization values in the same transaction", async () => {
+    const calls: unknown[][] = [];
     const tx = { $executeRaw: jest.fn(async (...args: unknown[]) => { calls.push(args); return 1; }) };
     const prisma = {
       $transaction: jest.fn(async (callback: (client: typeof tx) => Promise<unknown>) => callback(tx)),
@@ -45,7 +45,23 @@ describe("PrismaService.withOrganizationContext", () => {
 
     expect(tx.$executeRaw).toHaveBeenCalledTimes(2);
     expect(work).toHaveBeenCalledWith(tx);
-    expect(calls).toHaveLength(2);
+    expect(calls[0]?.[1]).toBe("user-123");
+    expect(calls[1]?.[1]).toBe("org-456");
+  });
+
+  it("clears organization context for authenticated-user bootstrap without a selected tenant", async () => {
+    const calls: unknown[][] = [];
+    const tx = { $executeRaw: jest.fn(async (...args: unknown[]) => { calls.push(args); return 1; }) };
+    const prisma = {
+      $transaction: jest.fn(async (callback: (client: typeof tx) => Promise<unknown>) => callback(tx)),
+    };
+    const service = new PrismaService();
+    Object.assign(service, prisma);
+
+    await service.withUserContext("user-123", async () => "user-only");
+
+    expect(calls[0]?.[1]).toBe("user-123");
+    expect(calls[1]?.[1]).toBe("");
   });
 
   it("rejects an invalid authenticated user before opening a transaction", async () => {
