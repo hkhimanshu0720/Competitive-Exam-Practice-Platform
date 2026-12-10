@@ -37,7 +37,7 @@ describe("AuthService refresh-token lifecycle", () => {
 
     const result = await service.refresh(token);
 
-    expect(prisma.withRefreshTokenContext).toHaveBeenCalledWith(tokenHash, expect.any(Function));
+    expect(prisma.withRefreshTokenContext).toHaveBeenCalledWith(tokenHash, expect.any(Function), expect.any(String));
     expect(tx.authSession.findUnique).toHaveBeenCalledWith({
       where: { refreshTokenHash: tokenHash },
       include: { user: true },
