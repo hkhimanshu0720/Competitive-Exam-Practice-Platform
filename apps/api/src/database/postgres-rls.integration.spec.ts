@@ -969,7 +969,7 @@ describeIfDatabase("PostgreSQL row-level security integration", () => {
           AND "expiresAt" > CURRENT_TIMESTAMP
         )
       `);
-      await admin.$executeRawUnsafe(`GRANT SELECT ON TABLE "AuthSession" TO ${roleName}`);
+      await admin.$executeRawUnsafe(`GRANT SELECT, UPDATE, DELETE ON TABLE "AuthSession" TO ${roleName}`);
 
       await app.$transaction(async tx => {
         await tx.$executeRaw`SELECT set_config('app.current_refresh_token_hash', ${tokenHash}, true)`;
@@ -1002,7 +1002,7 @@ describeIfDatabase("PostgreSQL row-level security integration", () => {
       await admin.$executeRawUnsafe(`DROP POLICY IF EXISTS "${policyName}" ON "AuthSession"`);
       await admin.$executeRawUnsafe('ALTER TABLE "AuthSession" NO FORCE ROW LEVEL SECURITY');
       await admin.$executeRawUnsafe('ALTER TABLE "AuthSession" DISABLE ROW LEVEL SECURITY');
-      await admin.$executeRawUnsafe(`REVOKE SELECT ON TABLE "AuthSession" FROM ${roleName}`);
+      await admin.$executeRawUnsafe(`REVOKE SELECT, UPDATE, DELETE ON TABLE "AuthSession" FROM ${roleName}`);
       await admin.authSession.deleteMany({ where: { id: { in: [sessionId, otherSessionId] } } });
       await admin.user.deleteMany({ where: { id: { in: [userId, otherUserId] } } });
     }
