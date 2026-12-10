@@ -21,8 +21,8 @@ async function bootstrap(): Promise<void> {
   app.use((request: Request, response: Response, next: NextFunction) => {
     const isStateChanging = ["POST", "PUT", "PATCH", "DELETE"].includes(request.method.toUpperCase());
     const origin = request.headers.origin;
-    if (isStateChanging && origin && !allowedOriginSet.has(origin)) {
-      response.status(403).json({ statusCode: 403, message: "Untrusted request origin" });
+    if (isStateChanging && (request.headers.cookie || origin) && (!origin || !allowedOriginSet.has(origin))) {
+      response.status(403).json({ statusCode: 403, message: "Untrusted or missing request origin" });
       return;
     }
     next();
