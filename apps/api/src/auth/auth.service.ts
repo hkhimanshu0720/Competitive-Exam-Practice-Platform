@@ -18,7 +18,19 @@ export class AuthService {
     const existing = await this.prisma.user.findUnique({ where: { email }, select: { id: true } });
     if (existing) throw new ConflictException("An account with this email already exists");
     const passwordHash = await argon2.hash(dto.password, { type: argon2.argon2id });
-    const user = await this.prisma.user.create({ data: { email, passwordHash, firstName: dto.firstName.trim(), lastName: dto.lastName?.trim() || null }, select: { id: true, email: true, firstName: true, lastName: true } });
+    let user;
+    try {
+      user = await this.prisma.user.create({
+        data: { email, passwordHash, firstName: dto.firstName.trim(), lastName: dto.lastName?.trim() || null },
+        select: { id: true, email: true, firstName: true, lastName: true },
+      });
+    } catch (error) {
+      // The unique email constraint is the final authority if two registrations race.
+      if (typeof error === "object" && error !== null && "code" in error && error.code === "P2002") {
+        throw new ConflictException("An account with this email already exists");
+      }
+      throw error;
+    }
     return this.issueSession(user);
   }
 
