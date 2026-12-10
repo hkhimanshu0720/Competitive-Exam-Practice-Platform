@@ -103,4 +103,46 @@ describe("PrismaService.withOrganizationContext", () => {
     expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 
+
+  it("sets exact refresh-token hash and clears identity context in one transaction", async () => {
+    const calls: unknown[] = [];
+    const events: string[] = [];
+    const tx = {
+      $executeRaw: jest.fn(async (...args: unknown[]) => {
+        calls.push(args);
+        events.push("set-context");
+        return 1;
+      }),
+    };
+    const prisma = {
+      $transaction: jest.fn(async (callback: (client: typeof tx) => Promise<unknown>) => {
+        events.push("begin");
+        const result = await callback(tx);
+        events.push("commit");
+        return result;
+      }),
+    };
+    const service = new PrismaService();
+    Object.assign(service, prisma);
+    const work = jest.fn(async () => "refresh-scoped");
+
+    await expect(service.withRefreshTokenContext("a".repeat(64), work)).resolves.toBe("refresh-scoped");
+
+    expect(tx.$executeRaw).toHaveBeenCalledTimes(3);
+    expect(work).toHaveBeenCalledWith(tx);
+    expect(events).toEqual(["begin", "set-context", "set-context", "set-context", "commit"]);
+    expect(calls).toHaveLength(3);
+  });
+
+  it("rejects malformed refresh-token hashes before opening a transaction", async () => {
+    const prisma = { $transaction: jest.fn() };
+    const service = new PrismaService();
+    Object.assign(service, prisma);
+
+    expect(() => service.withRefreshTokenContext("not-a-hash", jest.fn()))
+      .toThrow("A valid refresh token hash is required");
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+
 });
