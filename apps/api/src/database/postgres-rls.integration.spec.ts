@@ -947,6 +947,12 @@ describeIfDatabase("PostgreSQL row-level security integration", () => {
     const tokenHash = `a${suffix.padEnd(63, "c").slice(0, 63)}`;
     const otherTokenHash = `b${suffix.padEnd(63, "d").slice(0, 63)}`;
     const nextTokenHash = `c${suffix.padEnd(63, "e").slice(0, 63)}`;
+    const createdSessionId = `rls-session-created-${suffix}`;
+    const rejectedSessionId = `rls-session-rejected-${suffix}`;
+    const noContextSessionId = `rls-session-no-context-${suffix}`;
+    const createdTokenHash = `d${suffix.padEnd(63, "f").slice(0, 63)}`;
+    const rejectedTokenHash = `e${suffix.padEnd(63, "a").slice(0, 63)}`;
+    const noContextTokenHash = `f${suffix.padEnd(63, "b").slice(0, 63)}`;
     const policyName = "auth_session_token_bootstrap_integration";
 
     await admin.user.createMany({ data: [
@@ -973,6 +979,13 @@ describeIfDatabase("PostgreSQL row-level security integration", () => {
         )
       `);
       await admin.$executeRawUnsafe(`
+        CREATE POLICY "${policyName}_insert" ON "AuthSession"
+        FOR INSERT
+        WITH CHECK (
+          "userId" = NULLIF(current_setting('app.current_user_id', true), '')
+        )
+      `);
+      await admin.$executeRawUnsafe(`
         CREATE POLICY "${policyName}_update" ON "AuthSession"
         FOR UPDATE
         USING (
@@ -986,8 +999,30 @@ describeIfDatabase("PostgreSQL row-level security integration", () => {
         )
       `);
       await admin.$executeRawUnsafe(`REVOKE UPDATE, DELETE ON TABLE "AuthSession" FROM ${roleName}`);
-      await admin.$executeRawUnsafe(`GRANT SELECT ON TABLE "AuthSession" TO ${roleName}`);
+      await admin.$executeRawUnsafe(`GRANT SELECT, INSERT ON TABLE "AuthSession" TO ${roleName}`);
       await admin.$executeRawUnsafe(`GRANT UPDATE ("refreshTokenHash", "expiresAt", "revokedAt") ON TABLE "AuthSession" TO ${roleName}`);
+
+      // Session issuance must be restricted to the authenticated user context.
+      await app.$transaction(async tx => {
+        await tx.$executeRaw`SELECT set_config('app.current_user_id', ${userId}, true)`;
+        await tx.$executeRaw`
+          INSERT INTO "AuthSession" ("id", "userId", "refreshTokenHash", "expiresAt")
+          VALUES (${createdSessionId}, ${userId}, ${createdTokenHash}, CURRENT_TIMESTAMP + INTERVAL '30 days')
+        `;
+      });
+      await expect(app.$transaction(async tx => {
+        await tx.$executeRaw`SELECT set_config('app.current_user_id', ${userId}, true)`;
+        await tx.$executeRaw`
+          INSERT INTO "AuthSession" ("id", "userId", "refreshTokenHash", "expiresAt")
+          VALUES (${rejectedSessionId}, ${otherUserId}, ${rejectedTokenHash}, CURRENT_TIMESTAMP + INTERVAL '30 days')
+        `;
+      })).rejects.toThrow();
+      await expect(app.$transaction(async tx => {
+        await tx.$executeRaw`
+          INSERT INTO "AuthSession" ("id", "userId", "refreshTokenHash", "expiresAt")
+          VALUES (${noContextSessionId}, ${userId}, ${noContextTokenHash}, CURRENT_TIMESTAMP + INTERVAL '30 days')
+        `;
+      })).rejects.toThrow();
 
       await app.$transaction(async tx => {
         await tx.$executeRaw`SELECT set_config('app.current_refresh_token_hash', ${tokenHash}, true)`;
@@ -1054,13 +1089,14 @@ describeIfDatabase("PostgreSQL row-level security integration", () => {
       expect(await admin.authSession.findUnique({ where: { id: sessionId }, select: { refreshTokenHash: true } }))
         .toEqual({ refreshTokenHash: nextTokenHash });
     } finally {
+      await admin.$executeRawUnsafe(`DROP POLICY IF EXISTS "${policyName}_insert" ON "AuthSession"`);
       await admin.$executeRawUnsafe(`DROP POLICY IF EXISTS "${policyName}_update" ON "AuthSession"`);
       await admin.$executeRawUnsafe(`DROP POLICY IF EXISTS "${policyName}" ON "AuthSession"`);
       await admin.$executeRawUnsafe('ALTER TABLE "AuthSession" NO FORCE ROW LEVEL SECURITY');
       await admin.$executeRawUnsafe('ALTER TABLE "AuthSession" DISABLE ROW LEVEL SECURITY');
-      await admin.$executeRawUnsafe(`REVOKE SELECT ON TABLE "AuthSession" FROM ${roleName}`);
+      await admin.$executeRawUnsafe(`REVOKE SELECT, INSERT ON TABLE "AuthSession" FROM ${roleName}`);
       await admin.$executeRawUnsafe(`REVOKE UPDATE ("refreshTokenHash", "expiresAt", "revokedAt") ON TABLE "AuthSession" FROM ${roleName}`);
-      await admin.authSession.deleteMany({ where: { id: { in: [sessionId, otherSessionId] } } });
+      await admin.authSession.deleteMany({ where: { id: { in: [sessionId, otherSessionId, createdSessionId] } } });
       await admin.user.deleteMany({ where: { id: { in: [userId, otherUserId] } } });
     }
   });
