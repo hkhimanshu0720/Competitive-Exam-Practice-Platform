@@ -1020,7 +1020,8 @@ describeIfDatabase("PostgreSQL row-level security integration", () => {
         `;
         expect(revoked).toBe(1);
         const remainingVisible = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM "AuthSession"`;
-        expect(remainingVisible).toEqual([]);
+        // SELECT is token-scoped, so the presented session remains visible after revocation.
+        expect(remainingVisible).toEqual([{ id: sessionId }]);
       });
 
       const persistedSessions = await admin.authSession.findMany({
