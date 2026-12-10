@@ -1,0 +1,111 @@
+import { UnauthorizedException } from "@nestjs/common";
+import { createHash } from "node:crypto";
+import { AuthService } from "./auth.service";
+
+describe("AuthService refresh-token lifecycle", () => {
+  const token = "presented-refresh-token";
+  const tokenHash = createHash("sha256").update(token).digest("hex");
+  const nextTokenHash = "b".repeat(64);
+
+  const makeService = () => {
+    const tx = {
+      authSession: {
+        findUnique: jest.fn(),
+        updateMany: jest.fn(),
+      },
+    };
+    const prisma = {
+      withRefreshTokenContext: jest.fn(async (_hash: string, work: (client: typeof tx) => Promise<unknown>) => work(tx)),
+      authSession: { updateMany: jest.fn() },
+    };
+    const jwt = { signAsync: jest.fn().mockResolvedValue("new-access-token") };
+    const config = { getOrThrow: jest.fn().mockReturnValue("test-secret") };
+    const service = new AuthService(prisma as any, jwt as any, config as any);
+    return { service, prisma, tx, jwt };
+  };
+
+  it("rotates a valid refresh token exactly once inside its token-scoped transaction", async () => {
+    const { service, prisma, tx, jwt } = makeService();
+    tx.authSession.findUnique.mockResolvedValue({
+      id: "session-1",
+      refreshTokenHash: tokenHash,
+      revokedAt: null,
+      expiresAt: new Date(Date.now() + 60_000),
+      user: { id: "user-1", email: "student@example.test", status: "ACTIVE" },
+    });
+    tx.authSession.updateMany.mockResolvedValue({ count: 1 });
+
+    const result = await service.refresh(token);
+
+    expect(prisma.withRefreshTokenContext).toHaveBeenCalledWith(tokenHash, expect.any(Function));
+    expect(tx.authSession.findUnique).toHaveBeenCalledWith({
+      where: { refreshTokenHash: tokenHash },
+      include: { user: true },
+    });
+    expect(tx.authSession.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ id: "session-1", refreshTokenHash: tokenHash, revokedAt: null }),
+      data: expect.objectContaining({ refreshTokenHash: expect.any(String), expiresAt: expect.any(Date) }),
+    }));
+    const rotatedHash = tx.authSession.updateMany.mock.calls[0][0].data.refreshTokenHash;
+    expect(rotatedHash).toMatch(/^[a-f0-9]{64}$/);
+    expect(rotatedHash).not.toBe(tokenHash);
+    expect(result).toEqual({
+      accessToken: "new-access-token",
+      refreshToken: expect.any(String),
+      tokenType: "Bearer",
+      expiresIn: 900,
+    });
+    expect(result.refreshToken).not.toBe(token);
+    expect(jwt.signAsync).toHaveBeenCalledWith(
+      { sub: "user-1", email: "student@example.test" },
+      { secret: "test-secret", expiresIn: "15m" },
+    );
+  });
+
+  it("rejects a replay when the atomic rotation compare-and-swap updates no row", async () => {
+    const { service, tx, jwt } = makeService();
+    tx.authSession.findUnique.mockResolvedValue({
+      id: "session-1",
+      revokedAt: null,
+      expiresAt: new Date(Date.now() + 60_000),
+      user: { id: "user-1", email: "student@example.test", status: "ACTIVE" },
+    });
+    tx.authSession.updateMany.mockResolvedValue({ count: 0 });
+
+    await expect(service.refresh(token)).rejects.toBeInstanceOf(UnauthorizedException);
+    expect(jwt.signAsync).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["unknown", null],
+    ["revoked", { revokedAt: new Date(), expiresAt: new Date(Date.now() + 60_000), user: { id: "user-1", email: "student@example.test", status: "ACTIVE" } }],
+    ["expired", { revokedAt: null, expiresAt: new Date(Date.now() - 60_000), user: { id: "user-1", email: "student@example.test", status: "ACTIVE" } }],
+    ["inactive user", { revokedAt: null, expiresAt: new Date(Date.now() + 60_000), user: { id: "user-1", email: "student@example.test", status: "SUSPENDED" } }],
+  ])("rejects %s sessions without rotating them", async (_label, session) => {
+    const { service, tx, jwt } = makeService();
+    tx.authSession.findUnique.mockResolvedValue(session);
+
+    await expect(service.refresh(token)).rejects.toBeInstanceOf(UnauthorizedException);
+    expect(tx.authSession.updateMany).not.toHaveBeenCalled();
+    expect(jwt.signAsync).not.toHaveBeenCalled();
+  });
+
+  it("revokes only the session identified by the presented refresh-token hash on logout", async () => {
+    const { service, prisma } = makeService();
+    prisma.authSession.updateMany.mockResolvedValue({ count: 1 });
+
+    await expect(service.logout(token)).resolves.toEqual({ success: true });
+
+    expect(prisma.authSession.updateMany).toHaveBeenCalledWith({
+      where: { refreshTokenHash: tokenHash, revokedAt: null },
+      data: { revokedAt: expect.any(Date) },
+    });
+  });
+
+  it("does not query sessions when logout receives no token", async () => {
+    const { service, prisma } = makeService();
+
+    await expect(service.logout("")).resolves.toEqual({ success: true });
+    expect(prisma.authSession.updateMany).not.toHaveBeenCalled();
+  });
+});
