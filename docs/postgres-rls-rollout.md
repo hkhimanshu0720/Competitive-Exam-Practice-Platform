@@ -26,7 +26,7 @@ The API has a transaction-scoped helper, `PrismaService.withOrganizationContext(
 
 ## Tables not tenant-scoped by organization
 
-`User`, `AuthSession`, `Exam`, `Subject`, `Chapter`, and `Topic` are currently global or user-owned identity/catalog data. Do not add organization-only policies to them without a separate access model.
+`User`, `AuthSession`, `Exam`, `Subject`, `Chapter`, and `Topic` are not organization-scoped. `AuthSession` is credential-owned data and needs a separate fail-closed bootstrap policy: a server-derived SHA-256 refresh-token hash must match an unrevoked, unexpired row through transaction-local `app.current_refresh_token_hash`. Do not grant broad session visibility when user or organization context is absent. The PostgreSQL integration suite exercises exact-token visibility, wrong/missing-token denial, and cross-session update/delete isolation with a test-only policy. This is not a production migration and is not enabled in production. Do not add organization-only policies to global identity/catalog data.
 
 ## Identity bootstrap and user-owned attempt access
 
