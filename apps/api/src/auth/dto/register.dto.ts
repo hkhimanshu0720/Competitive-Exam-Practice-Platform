@@ -13,7 +13,7 @@ export class RegisterDto {
   @IsString()
   @MinLength(1)
   @MaxLength(80)
-  @Matches(/\\S/, { message: "firstName must contain a non-whitespace character" })
+  @Matches(/\S/, { message: "firstName must contain a non-whitespace character" })
   firstName!: string;
 
   @IsOptional()
