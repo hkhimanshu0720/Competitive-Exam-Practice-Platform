@@ -26,6 +26,26 @@ describe("AuthService refresh-token lifecycle", () => {
     return { service, prisma, tx, jwt };
   };
 
+  it("maps a concurrent duplicate-email database conflict to a registration conflict", async () => {
+    const prisma = {
+      user: {
+        findUnique: jest.fn().mockResolvedValue(null),
+        create: jest.fn().mockRejectedValue({ code: "P2002" }),
+      },
+    };
+    const jwt = { signAsync: jest.fn() };
+    const config = { getOrThrow: jest.fn().mockReturnValue("test-secret") };
+    const service = new AuthService(prisma as any, jwt as any, config as any);
+
+    await expect(service.register({
+      email: "student@example.test",
+      password: "long-enough-password",
+      firstName: "Student",
+    })).rejects.toMatchObject({ status: 409 });
+    expect(prisma.user.create).toHaveBeenCalled();
+    expect(jwt.signAsync).not.toHaveBeenCalled();
+  });
+
   it("creates a refresh session inside the authenticated user's database context", async () => {
     const { service, prisma, tx, jwt } = makeService();
     const user = { id: "user-1", email: "student@example.test", firstName: "Student", lastName: null };
