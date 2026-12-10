@@ -185,7 +185,7 @@ describeIfDatabase("PostgreSQL row-level security integration", () => {
       await admin.$executeRawUnsafe(`REVOKE SELECT, INSERT, UPDATE, DELETE ON TABLE "Question" FROM ${roleName}`);
       await admin.question.deleteMany({ where: { id: { in: [questionA, questionB, `rls-question-insert-a-${suffix}`] } } });
       await admin.organization.deleteMany({ where: { id: { in: [orgA, orgB] } } });
-      await admin.user.deleteMany({ where: { id: { in: [userId, otherUserId] } } });
+      await admin.user.delete({ where: { id: userId } });
     }
   });
 
@@ -618,7 +618,7 @@ describeIfDatabase("PostgreSQL row-level security integration", () => {
       await admin.testVersion.deleteMany({ where: { id: versionId } });
       await admin.test.deleteMany({ where: { id: testId } });
       await admin.organization.deleteMany({ where: { id: orgId } });
-      await admin.user.deleteMany({ where: { id: { in: [userId, otherUserId] } } });
+      await admin.user.delete({ where: { id: userId } });
     }
   });
 
@@ -934,6 +934,77 @@ describeIfDatabase("PostgreSQL row-level security integration", () => {
       await admin.invitation.deleteMany({ where: { id: invitationId } });
       await admin.organization.delete({ where: { id: organizationId } });
       await admin.user.delete({ where: { id: userId } });
+    }
+  });
+
+
+  it("limits refresh-session bootstrap reads to the exact presented token hash", async () => {
+    const suffix = Date.now().toString();
+    const userId = `rls-session-user-${suffix}`;
+    const otherUserId = `rls-session-other-${suffix}`;
+    const sessionId = `rls-session-${suffix}`;
+    const otherSessionId = `rls-session-other-${suffix}`;
+    const tokenHash = `a${suffix.padEnd(63, "c").slice(0, 63)}`;
+    const otherTokenHash = `b${suffix.padEnd(63, "d").slice(0, 63)}`;
+    const policyName = "auth_session_token_bootstrap_integration";
+
+    await admin.user.createMany({ data: [
+      { id: userId, email: `session-${suffix}@example.test`, passwordHash: "not-a-login", firstName: "Session User" },
+      { id: otherUserId, email: `session-other-${suffix}@example.test`, passwordHash: "not-a-login", firstName: "Other Session User" },
+    ] });
+    await admin.authSession.createMany({ data: [
+      { id: sessionId, userId, refreshTokenHash: tokenHash, expiresAt: new Date(Date.now() + 60_000) },
+      { id: otherSessionId, userId: otherUserId, refreshTokenHash: otherTokenHash, expiresAt: new Date(Date.now() + 60_000) },
+    ] });
+
+    try {
+      await admin.$executeRawUnsafe('ALTER TABLE "AuthSession" ENABLE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe('ALTER TABLE "AuthSession" FORCE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe(`
+        CREATE POLICY "${policyName}" ON "AuthSession"
+        FOR SELECT
+        USING (
+          "refreshTokenHash" = NULLIF(current_setting('app.current_refresh_token_hash', true), '')
+          AND "revokedAt" IS NULL
+          AND "expiresAt" > CURRENT_TIMESTAMP
+        )
+      `);
+      await admin.$executeRawUnsafe(`GRANT SELECT, UPDATE, DELETE ON TABLE "AuthSession" TO ${roleName}`);
+
+      await app.$transaction(async tx => {
+        await tx.$executeRaw`SELECT set_config('app.current_refresh_token_hash', ${tokenHash}, true)`;
+        const matching = await tx.$queryRaw<Array<{ id: string; userId: string }>>`
+          SELECT id, "userId" FROM "AuthSession" ORDER BY id
+        `;
+        expect(matching).toEqual([{ id: sessionId, userId }]);
+
+        await tx.$executeRaw`SELECT set_config('app.current_refresh_token_hash', ${otherTokenHash}, true)`;
+        const otherToken = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM "AuthSession"`;
+        expect(otherToken).toEqual([{ id: otherSessionId }]);
+
+        await tx.$executeRaw`SELECT set_config('app.current_refresh_token_hash', 'wrong-token-hash', true)`;
+        const wrongToken = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM "AuthSession"`;
+        expect(wrongToken).toEqual([]);
+
+        await tx.$executeRaw`SELECT set_config('app.current_refresh_token_hash', '', true)`;
+        const missingToken = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM "AuthSession"`;
+        expect(missingToken).toEqual([]);
+      });
+
+      await app.$transaction(async tx => {
+        await tx.$executeRaw`SELECT set_config('app.current_refresh_token_hash', ${tokenHash}, true)`;
+        const hiddenUpdate = await tx.$executeRaw`UPDATE "AuthSession" SET "revokedAt" = CURRENT_TIMESTAMP WHERE id = ${otherSessionId}`;
+        const hiddenDelete = await tx.$executeRaw`DELETE FROM "AuthSession" WHERE id = ${otherSessionId}`;
+        expect(hiddenUpdate).toBe(0);
+        expect(hiddenDelete).toBe(0);
+      });
+    } finally {
+      await admin.$executeRawUnsafe(`DROP POLICY IF EXISTS "${policyName}" ON "AuthSession"`);
+      await admin.$executeRawUnsafe('ALTER TABLE "AuthSession" NO FORCE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe('ALTER TABLE "AuthSession" DISABLE ROW LEVEL SECURITY');
+      await admin.$executeRawUnsafe(`REVOKE SELECT, UPDATE, DELETE ON TABLE "AuthSession" FROM ${roleName}`);
+      await admin.authSession.deleteMany({ where: { id: { in: [sessionId, otherSessionId] } } });
+      await admin.user.deleteMany({ where: { id: { in: [userId, otherUserId] } } });
     }
   });
 

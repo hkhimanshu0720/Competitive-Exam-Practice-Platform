@@ -33,19 +33,32 @@ export class AuthService {
   async refresh(refreshToken: string) {
     if (!refreshToken) throw new UnauthorizedException("Refresh token is required");
     const tokenHash = hashToken(refreshToken);
-    const session = await this.prisma.authSession.findUnique({ where: { refreshTokenHash: tokenHash }, include: { user: true } });
-    if (!session || session.revokedAt || session.expiresAt <= new Date() || session.user.status !== "ACTIVE") {
-      throw new UnauthorizedException("Refresh token is invalid or expired");
-    }
     const nextToken = randomBytes(48).toString("base64url");
     const nextExpiry = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
-    // Compare-and-swap the stored hash so a refresh token can only be rotated once.
-    const rotated = await this.prisma.authSession.updateMany({
-      where: { id: session.id, refreshTokenHash: tokenHash, revokedAt: null, expiresAt: { gt: new Date() } },
-      data: { refreshTokenHash: hashToken(nextToken), expiresAt: nextExpiry },
+
+    // The exact presented token hash scopes the bootstrap read and rotation
+    // in one transaction, so a future AuthSession RLS policy can fail closed.
+    const rotatedSession = await this.prisma.withRefreshTokenContext(tokenHash, async (tx) => {
+      const session = await tx.authSession.findUnique({
+        where: { refreshTokenHash: tokenHash },
+        include: { user: true },
+      });
+      if (!session || session.revokedAt || session.expiresAt <= new Date() || session.user.status !== "ACTIVE") {
+        throw new UnauthorizedException("Refresh token is invalid or expired");
+      }
+
+      // Compare-and-swap prevents a refresh token from being rotated twice.
+      const rotated = await tx.authSession.updateMany({
+        where: { id: session.id, refreshTokenHash: tokenHash, revokedAt: null, expiresAt: { gt: new Date() } },
+        data: { refreshTokenHash: hashToken(nextToken), expiresAt: nextExpiry },
+      });
+      if (rotated.count !== 1) {
+        throw new UnauthorizedException("Refresh token has already been used or revoked");
+      }
+      return { userId: session.user.id, email: session.user.email };
     });
-    if (rotated.count !== 1) throw new UnauthorizedException("Refresh token has already been used or revoked");
-    const accessToken = await this.signAccessToken(session.user.id, session.user.email);
+
+    const accessToken = await this.signAccessToken(rotatedSession.userId, rotatedSession.email);
     return { accessToken, refreshToken: nextToken, tokenType: "Bearer", expiresIn: 900 };
   }
 
