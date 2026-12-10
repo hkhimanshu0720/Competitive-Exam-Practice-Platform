@@ -63,7 +63,15 @@ export class AuthService {
   }
 
   async logout(refreshToken: string) {
-    if (refreshToken) await this.prisma.authSession.updateMany({ where: { refreshTokenHash: hashToken(refreshToken), revokedAt: null }, data: { revokedAt: new Date() } });
+    if (refreshToken) {
+      const tokenHash = hashToken(refreshToken);
+      await this.prisma.withRefreshTokenContext(tokenHash, async (tx) => {
+        await tx.authSession.updateMany({
+          where: { refreshTokenHash: tokenHash, revokedAt: null },
+          data: { revokedAt: new Date() },
+        });
+      });
+    }
     return { success: true };
   }
 
