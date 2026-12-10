@@ -185,7 +185,7 @@ describeIfDatabase("PostgreSQL row-level security integration", () => {
       await admin.$executeRawUnsafe(`REVOKE SELECT, INSERT, UPDATE, DELETE ON TABLE "Question" FROM ${roleName}`);
       await admin.question.deleteMany({ where: { id: { in: [questionA, questionB, `rls-question-insert-a-${suffix}`] } } });
       await admin.organization.deleteMany({ where: { id: { in: [orgA, orgB] } } });
-      await admin.user.deleteMany({ where: { id: { in: [userId, otherUserId] } } });
+      await admin.user.delete({ where: { id: userId } });
     }
   });
 
@@ -618,7 +618,7 @@ describeIfDatabase("PostgreSQL row-level security integration", () => {
       await admin.testVersion.deleteMany({ where: { id: versionId } });
       await admin.test.deleteMany({ where: { id: testId } });
       await admin.organization.deleteMany({ where: { id: orgId } });
-      await admin.user.deleteMany({ where: { id: { in: [userId, otherUserId] } } });
+      await admin.user.delete({ where: { id: userId } });
     }
   });
 
