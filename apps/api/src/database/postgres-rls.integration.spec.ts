@@ -946,6 +946,7 @@ describeIfDatabase("PostgreSQL row-level security integration", () => {
     const otherSessionId = `rls-session-other-${suffix}`;
     const tokenHash = `a${suffix.padEnd(63, "c").slice(0, 63)}`;
     const otherTokenHash = `b${suffix.padEnd(63, "d").slice(0, 63)}`;
+    const nextTokenHash = `c${suffix.padEnd(63, "e").slice(0, 63)}`;
     const policyName = "auth_session_token_bootstrap_integration";
 
     await admin.user.createMany({ data: [
@@ -978,9 +979,12 @@ describeIfDatabase("PostgreSQL row-level security integration", () => {
         )
         WITH CHECK (
           "refreshTokenHash" = NULLIF(current_setting('app.current_refresh_token_hash', true), '')
+          OR "refreshTokenHash" = NULLIF(current_setting('app.current_next_refresh_token_hash', true), '')
         )
       `);
-      await admin.$executeRawUnsafe(`GRANT SELECT, UPDATE, DELETE ON TABLE "AuthSession" TO ${roleName}`);
+      await admin.$executeRawUnsafe(`REVOKE UPDATE, DELETE ON TABLE "AuthSession" FROM ${roleName}`);
+      await admin.$executeRawUnsafe(`GRANT SELECT ON TABLE "AuthSession" TO ${roleName}`);
+      await admin.$executeRawUnsafe(`GRANT UPDATE ("refreshTokenHash", "expiresAt", "revokedAt") ON TABLE "AuthSession" TO ${roleName}`);
 
       await app.$transaction(async tx => {
         await tx.$executeRaw`SELECT set_config('app.current_refresh_token_hash', ${tokenHash}, true)`;
@@ -1005,18 +1009,29 @@ describeIfDatabase("PostgreSQL row-level security integration", () => {
       await app.$transaction(async tx => {
         await tx.$executeRaw`SELECT set_config('app.current_refresh_token_hash', ${tokenHash}, true)`;
         const hiddenUpdate = await tx.$executeRaw`UPDATE "AuthSession" SET "revokedAt" = CURRENT_TIMESTAMP WHERE id = ${otherSessionId}`;
-        const hiddenDelete = await tx.$executeRaw`DELETE FROM "AuthSession" WHERE id = ${otherSessionId}`;
         expect(hiddenUpdate).toBe(0);
-        expect(hiddenDelete).toBe(0);
+      });
+
+      // Refresh rotation may replace the presented hash only with the
+      // server-generated next hash carried in the same transaction context.
+      await app.$transaction(async tx => {
+        await tx.$executeRaw`SELECT set_config('app.current_refresh_token_hash', ${tokenHash}, true)`;
+        await tx.$executeRaw`SELECT set_config('app.current_next_refresh_token_hash', ${nextTokenHash}, true)`;
+        const rotated = await tx.$executeRaw`
+          UPDATE "AuthSession"
+          SET "refreshTokenHash" = ${nextTokenHash}, "expiresAt" = CURRENT_TIMESTAMP + INTERVAL '30 days'
+          WHERE "refreshTokenHash" = ${tokenHash} AND "revokedAt" IS NULL
+        `;
+        expect(rotated).toBe(1);
       });
 
       // Logout's exact-token context may revoke its own matching session,
       // but must not reveal or mutate another user's session.
       await app.$transaction(async tx => {
-        await tx.$executeRaw`SELECT set_config('app.current_refresh_token_hash', ${tokenHash}, true)`;
+        await tx.$executeRaw`SELECT set_config('app.current_refresh_token_hash', ${nextTokenHash}, true)`;
         const revoked = await tx.$executeRaw`
           UPDATE "AuthSession" SET "revokedAt" = CURRENT_TIMESTAMP
-          WHERE "refreshTokenHash" = ${tokenHash} AND "revokedAt" IS NULL
+          WHERE "refreshTokenHash" = ${nextTokenHash} AND "revokedAt" IS NULL
         `;
         expect(revoked).toBe(1);
         const remainingVisible = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM "AuthSession"`;
@@ -1033,12 +1048,15 @@ describeIfDatabase("PostgreSQL row-level security integration", () => {
         { id: sessionId, revokedAt: expect.any(Date) },
         { id: otherSessionId, revokedAt: null },
       ]);
+      expect(await admin.authSession.findUnique({ where: { id: sessionId }, select: { refreshTokenHash: true } }))
+        .toEqual({ refreshTokenHash: nextTokenHash });
     } finally {
       await admin.$executeRawUnsafe(`DROP POLICY IF EXISTS "${policyName}_update" ON "AuthSession"`);
       await admin.$executeRawUnsafe(`DROP POLICY IF EXISTS "${policyName}" ON "AuthSession"`);
       await admin.$executeRawUnsafe('ALTER TABLE "AuthSession" NO FORCE ROW LEVEL SECURITY');
       await admin.$executeRawUnsafe('ALTER TABLE "AuthSession" DISABLE ROW LEVEL SECURITY');
-      await admin.$executeRawUnsafe(`REVOKE SELECT, UPDATE, DELETE ON TABLE "AuthSession" FROM ${roleName}`);
+      await admin.$executeRawUnsafe(`REVOKE SELECT ON TABLE "AuthSession" FROM ${roleName}`);
+      await admin.$executeRawUnsafe(`REVOKE UPDATE ("refreshTokenHash", "expiresAt", "revokedAt") ON TABLE "AuthSession" FROM ${roleName}`);
       await admin.authSession.deleteMany({ where: { id: { in: [sessionId, otherSessionId] } } });
       await admin.user.deleteMany({ where: { id: { in: [userId, otherUserId] } } });
     }
