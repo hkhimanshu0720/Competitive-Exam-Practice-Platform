@@ -128,10 +128,25 @@ describe("PrismaService.withOrganizationContext", () => {
 
     await expect(service.withRefreshTokenContext("a".repeat(64), work)).resolves.toBe("refresh-scoped");
 
-    expect(tx.$executeRaw).toHaveBeenCalledTimes(3);
+    expect(tx.$executeRaw).toHaveBeenCalledTimes(4);
     expect(work).toHaveBeenCalledWith(tx);
-    expect(events).toEqual(["begin", "set-context", "set-context", "set-context", "commit"]);
-    expect(calls).toHaveLength(3);
+    expect(events).toEqual(["begin", "set-context", "set-context", "set-context", "set-context", "commit"]);
+    expect(calls).toHaveLength(4);
+  });
+
+  it("sets the server-generated next refresh-token hash when rotating", async () => {
+    const tx = { $executeRaw: jest.fn(async () => 1) };
+    const prisma = {
+      $transaction: jest.fn(async (callback: (client: typeof tx) => Promise<unknown>) => callback(tx)),
+    };
+    const service = new PrismaService();
+    Object.assign(service, prisma);
+    const nextHash = "b".repeat(64);
+
+    await service.withRefreshTokenContext("a".repeat(64), async () => "rotated", nextHash);
+
+    expect(tx.$executeRaw).toHaveBeenCalledTimes(4);
+    expect(tx.$executeRaw.mock.calls[1][0]).toBeDefined();
   });
 
   it("rejects malformed refresh-token hashes before opening a transaction", async () => {
