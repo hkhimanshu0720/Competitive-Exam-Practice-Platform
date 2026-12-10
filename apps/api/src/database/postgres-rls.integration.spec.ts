@@ -1007,4 +1007,5 @@ describeIfDatabase("PostgreSQL row-level security integration", () => {
       await admin.user.deleteMany({ where: { id: { in: [userId, otherUserId] } } });
     }
   });
-\n});
+
+});
