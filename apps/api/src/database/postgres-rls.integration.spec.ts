@@ -962,11 +962,14 @@ describeIfDatabase("PostgreSQL row-level security integration", () => {
       await admin.$executeRawUnsafe('ALTER TABLE "AuthSession" FORCE ROW LEVEL SECURITY');
       await admin.$executeRawUnsafe(`
         CREATE POLICY "${policyName}" ON "AuthSession"
-        FOR SELECT
+        FOR ALL
         USING (
           "refreshTokenHash" = NULLIF(current_setting('app.current_refresh_token_hash', true), '')
           AND "revokedAt" IS NULL
           AND "expiresAt" > CURRENT_TIMESTAMP
+        )
+        WITH CHECK (
+          "refreshTokenHash" = NULLIF(current_setting('app.current_refresh_token_hash', true), '')
         )
       `);
       await admin.$executeRawUnsafe(`GRANT SELECT, UPDATE, DELETE ON TABLE "AuthSession" TO ${roleName}`);
@@ -998,6 +1001,29 @@ describeIfDatabase("PostgreSQL row-level security integration", () => {
         expect(hiddenUpdate).toBe(0);
         expect(hiddenDelete).toBe(0);
       });
+
+      // Logout's exact-token context may revoke its own matching session,
+      // but must not reveal or mutate another user's session.
+      await app.$transaction(async tx => {
+        await tx.$executeRaw`SELECT set_config('app.current_refresh_token_hash', ${tokenHash}, true)`;
+        const revoked = await tx.$executeRaw`
+          UPDATE "AuthSession" SET "revokedAt" = CURRENT_TIMESTAMP
+          WHERE "refreshTokenHash" = ${tokenHash} AND "revokedAt" IS NULL
+        `;
+        expect(revoked).toBe(1);
+        const remainingVisible = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM "AuthSession"`;
+        expect(remainingVisible).toEqual([]);
+      });
+
+      const persistedSessions = await admin.authSession.findMany({
+        where: { id: { in: [sessionId, otherSessionId] } },
+        orderBy: { id: "asc" },
+        select: { id: true, revokedAt: true },
+      });
+      expect(persistedSessions).toEqual([
+        { id: otherSessionId, revokedAt: null },
+        { id: sessionId, revokedAt: expect.any(Date) },
+      ]);
     } finally {
       await admin.$executeRawUnsafe(`DROP POLICY IF EXISTS "${policyName}" ON "AuthSession"`);
       await admin.$executeRawUnsafe('ALTER TABLE "AuthSession" NO FORCE ROW LEVEL SECURITY');
