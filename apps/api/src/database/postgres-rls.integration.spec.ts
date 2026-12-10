@@ -618,7 +618,7 @@ describeIfDatabase("PostgreSQL row-level security integration", () => {
       await admin.testVersion.deleteMany({ where: { id: versionId } });
       await admin.test.deleteMany({ where: { id: testId } });
       await admin.organization.deleteMany({ where: { id: orgId } });
-      await admin.user.delete({ where: { id: userId } });
+      await admin.user.deleteMany({ where: { id: { in: [userId, otherUserId] } } });
     }
   });
 
