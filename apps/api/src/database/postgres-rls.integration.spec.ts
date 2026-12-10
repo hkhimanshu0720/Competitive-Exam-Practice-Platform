@@ -962,7 +962,16 @@ describeIfDatabase("PostgreSQL row-level security integration", () => {
       await admin.$executeRawUnsafe('ALTER TABLE "AuthSession" FORCE ROW LEVEL SECURITY');
       await admin.$executeRawUnsafe(`
         CREATE POLICY "${policyName}" ON "AuthSession"
-        FOR ALL
+        FOR SELECT
+        USING (
+          "refreshTokenHash" = NULLIF(current_setting('app.current_refresh_token_hash', true), '')
+          AND "revokedAt" IS NULL
+          AND "expiresAt" > CURRENT_TIMESTAMP
+        )
+      `);
+      await admin.$executeRawUnsafe(`
+        CREATE POLICY "${policyName}_update" ON "AuthSession"
+        FOR UPDATE
         USING (
           "refreshTokenHash" = NULLIF(current_setting('app.current_refresh_token_hash', true), '')
           AND "revokedAt" IS NULL
@@ -1025,6 +1034,7 @@ describeIfDatabase("PostgreSQL row-level security integration", () => {
         { id: sessionId, revokedAt: expect.any(Date) },
       ]);
     } finally {
+      await admin.$executeRawUnsafe(`DROP POLICY IF EXISTS "${policyName}_update" ON "AuthSession"`);
       await admin.$executeRawUnsafe(`DROP POLICY IF EXISTS "${policyName}" ON "AuthSession"`);
       await admin.$executeRawUnsafe('ALTER TABLE "AuthSession" NO FORCE ROW LEVEL SECURITY');
       await admin.$executeRawUnsafe('ALTER TABLE "AuthSession" DISABLE ROW LEVEL SECURITY');
