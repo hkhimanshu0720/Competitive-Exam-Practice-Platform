@@ -12,10 +12,12 @@ describe("AuthService refresh-token lifecycle", () => {
       authSession: {
         findUnique: jest.fn(),
         updateMany: jest.fn(),
+        create: jest.fn(),
       },
     };
     const prisma = {
       withRefreshTokenContext: jest.fn(async (_hash: string, work: (client: typeof tx) => Promise<unknown>) => work(tx)),
+      withUserContext: jest.fn(async (_userId: string, work: (client: typeof tx) => Promise<unknown>) => work(tx)),
       authSession: { updateMany: jest.fn() },
     };
     const jwt = { signAsync: jest.fn().mockResolvedValue("new-access-token") };
@@ -23,6 +25,28 @@ describe("AuthService refresh-token lifecycle", () => {
     const service = new AuthService(prisma as any, jwt as any, config as any);
     return { service, prisma, tx, jwt };
   };
+
+  it("creates a refresh session inside the authenticated user's database context", async () => {
+    const { service, prisma, tx, jwt } = makeService();
+    const user = { id: "user-1", email: "student@example.test", firstName: "Student", lastName: null };
+
+    await (service as any).issueSession(user, "test-agent", "127.0.0.1");
+
+    expect(prisma.withUserContext).toHaveBeenCalledWith("user-1", expect.any(Function));
+    expect(tx.authSession.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        userId: "user-1",
+        refreshTokenHash: expect.stringMatching(/^[a-f0-9]{64}$/),
+        expiresAt: expect.any(Date),
+        userAgent: "test-agent",
+        ipAddress: "127.0.0.1",
+      }),
+    });
+    expect(jwt.signAsync).toHaveBeenCalledWith(
+      { sub: "user-1", email: "student@example.test" },
+      { secret: "test-secret", expiresIn: "15m" },
+    );
+  });
 
   it("rotates a valid refresh token exactly once inside its token-scoped transaction", async () => {
     const { service, prisma, tx, jwt } = makeService();
