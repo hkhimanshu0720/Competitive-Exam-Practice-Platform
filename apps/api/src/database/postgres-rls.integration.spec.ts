@@ -965,7 +965,10 @@ describeIfDatabase("PostgreSQL row-level security integration", () => {
         CREATE POLICY "${policyName}" ON "AuthSession"
         FOR SELECT
         USING (
-          "refreshTokenHash" = NULLIF(current_setting('app.current_refresh_token_hash', true), '')
+          (
+            "refreshTokenHash" = NULLIF(current_setting('app.current_refresh_token_hash', true), '')
+            OR "refreshTokenHash" = NULLIF(current_setting('app.current_next_refresh_token_hash', true), '')
+          )
           AND "expiresAt" > CURRENT_TIMESTAMP
         )
       `);
