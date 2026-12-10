@@ -34,6 +34,7 @@ export class AuthService {
     if (!refreshToken) throw new UnauthorizedException("Refresh token is required");
     const tokenHash = hashToken(refreshToken);
     const nextToken = randomBytes(48).toString("base64url");
+    const nextTokenHash = hashToken(nextToken);
     const nextExpiry = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
 
     // The exact presented token hash scopes the bootstrap read and rotation
@@ -50,13 +51,13 @@ export class AuthService {
       // Compare-and-swap prevents a refresh token from being rotated twice.
       const rotated = await tx.authSession.updateMany({
         where: { id: session.id, refreshTokenHash: tokenHash, revokedAt: null, expiresAt: { gt: new Date() } },
-        data: { refreshTokenHash: hashToken(nextToken), expiresAt: nextExpiry },
+        data: { refreshTokenHash: nextTokenHash, expiresAt: nextExpiry },
       });
       if (rotated.count !== 1) {
         throw new UnauthorizedException("Refresh token has already been used or revoked");
       }
       return { userId: session.user.id, email: session.user.email };
-    });
+    }, nextTokenHash);
 
     const accessToken = await this.signAccessToken(rotatedSession.userId, rotatedSession.email);
     return { accessToken, refreshToken: nextToken, tokenType: "Bearer", expiresIn: 900 };
