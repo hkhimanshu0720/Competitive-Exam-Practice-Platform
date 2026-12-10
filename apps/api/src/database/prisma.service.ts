@@ -43,6 +43,28 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     }, options);
   }
 
+
+  /**
+   * Runs refresh-session bootstrap work with a transaction-local hash of the
+   * presented refresh token. The hash is derived by the server; callers must
+   * never pass a raw token or client-controlled identity/context here.
+   */
+  withRefreshTokenContext<T>(
+    tokenHash: string,
+    work: (tx: Prisma.TransactionClient) => Promise<T>,
+  ): Promise<T> {
+    if (!tokenHash || !/^[a-f0-9]{64}$/.test(tokenHash)) {
+      throw new Error("A valid refresh token hash is required");
+    }
+
+    return this.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT set_config('app.current_refresh_token_hash', ${tokenHash}, true)`;
+      await tx.$executeRaw`SELECT set_config('app.current_user_id', '', true)`;
+      await tx.$executeRaw`SELECT set_config('app.current_organization_id', '', true)`;
+      return work(tx);
+    });
+  }
+
   withInvitationTokenContext<T>(
     userId: string,
     tokenHash: string,
