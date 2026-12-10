@@ -79,7 +79,11 @@ export class AuthService {
   private async issueSession(user: { id: string; email: string; firstName: string; lastName: string | null }, userAgent?: string, ipAddress?: string) {
     const refreshToken = randomBytes(48).toString("base64url");
     const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
-    await this.prisma.authSession.create({ data: { userId: user.id, refreshTokenHash: hashToken(refreshToken), expiresAt, userAgent, ipAddress } });
+    await this.prisma.withUserContext(user.id, async (tx) => {
+      await tx.authSession.create({
+        data: { userId: user.id, refreshTokenHash: hashToken(refreshToken), expiresAt, userAgent, ipAddress },
+      });
+    });
     const accessToken = await this.signAccessToken(user.id, user.email);
     return { user, accessToken, refreshToken, tokenType: "Bearer", expiresIn: 900 };
   }
