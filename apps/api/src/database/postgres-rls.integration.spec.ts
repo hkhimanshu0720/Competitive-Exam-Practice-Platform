@@ -1050,6 +1050,16 @@ describeIfDatabase("PostgreSQL row-level security integration", () => {
         expect(hiddenUpdate).toBe(0);
       });
 
+      // The runtime role may update only the refresh lifecycle columns.
+      await expect(app.$transaction(async tx => {
+        await tx.$executeRaw`SELECT set_config('app.current_refresh_token_hash', ${tokenHash}, true)`;
+        await tx.$executeRaw`UPDATE "AuthSession" SET "userId" = ${otherUserId} WHERE id = ${sessionId}`;
+      })).rejects.toThrow();
+      await expect(app.$transaction(async tx => {
+        await tx.$executeRaw`SELECT set_config('app.current_refresh_token_hash', ${tokenHash}, true)`;
+        await tx.$executeRaw`UPDATE "AuthSession" SET "userAgent" = 'tampered' WHERE id = ${sessionId}`;
+      })).rejects.toThrow();
+
       // Refresh rotation may replace the presented hash only with the
       // server-generated next hash carried in the same transaction context.
       await app.$transaction(async tx => {
