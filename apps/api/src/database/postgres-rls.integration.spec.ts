@@ -1030,8 +1030,8 @@ describeIfDatabase("PostgreSQL row-level security integration", () => {
         select: { id: true, revokedAt: true },
       });
       expect(persistedSessions).toEqual([
-        { id: otherSessionId, revokedAt: null },
         { id: sessionId, revokedAt: expect.any(Date) },
+        { id: otherSessionId, revokedAt: null },
       ]);
     } finally {
       await admin.$executeRawUnsafe(`DROP POLICY IF EXISTS "${policyName}_update" ON "AuthSession"`);
