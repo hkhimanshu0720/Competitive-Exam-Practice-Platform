@@ -91,21 +91,25 @@ describe("AuthService refresh-token lifecycle", () => {
   });
 
   it("revokes only the session identified by the presented refresh-token hash on logout", async () => {
-    const { service, prisma } = makeService();
-    prisma.authSession.updateMany.mockResolvedValue({ count: 1 });
+    const { service, prisma, tx } = makeService();
+    tx.authSession.updateMany.mockResolvedValue({ count: 1 });
 
     await expect(service.logout(token)).resolves.toEqual({ success: true });
 
-    expect(prisma.authSession.updateMany).toHaveBeenCalledWith({
+    expect(prisma.withRefreshTokenContext).toHaveBeenCalledWith(tokenHash, expect.any(Function));
+    expect(tx.authSession.updateMany).toHaveBeenCalledWith({
       where: { refreshTokenHash: tokenHash, revokedAt: null },
       data: { revokedAt: expect.any(Date) },
     });
+    expect(prisma.authSession.updateMany).not.toHaveBeenCalled();
   });
 
   it("does not query sessions when logout receives no token", async () => {
-    const { service, prisma } = makeService();
+    const { service, prisma, tx } = makeService();
 
     await expect(service.logout("")).resolves.toEqual({ success: true });
+    expect(prisma.withRefreshTokenContext).not.toHaveBeenCalled();
+    expect(tx.authSession.updateMany).not.toHaveBeenCalled();
     expect(prisma.authSession.updateMany).not.toHaveBeenCalled();
   });
 });
