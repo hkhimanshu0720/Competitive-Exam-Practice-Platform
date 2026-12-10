@@ -965,7 +965,6 @@ describeIfDatabase("PostgreSQL row-level security integration", () => {
         FOR SELECT
         USING (
           "refreshTokenHash" = NULLIF(current_setting('app.current_refresh_token_hash', true), '')
-          AND "revokedAt" IS NULL
           AND "expiresAt" > CURRENT_TIMESTAMP
         )
       `);
