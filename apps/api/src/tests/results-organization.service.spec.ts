@@ -61,7 +61,7 @@ describe("ResultsService.organizationOverview", () => {
       totalAttempts: 3,
       evaluatedAttempts: 2,
       averagePercentage: 60,
-      tests: [{ testTitle: "Institute Mock", attempts: 2, averagePercentage: 60 }],
+      tests: [{ testTitle: "Institute Mock", attempts: 2, averagePercentage: 60, total: 120 }],
     });
   });
 
