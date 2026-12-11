@@ -119,4 +119,48 @@ describe("ResultsService", () => {
     expect(prisma.withUserContext).toHaveBeenCalledWith("student-1", expect.any(Function), "org-1");
   });
 
+
+  it("loads an institute result only inside the organization derived from its persisted assignment", async () => {
+    const tenantTx: any = {
+      testAttempt: {
+        findFirst: jest.fn().mockResolvedValue({
+          id: "attempt-tenant",
+          status: AttemptStatus.EVALUATED,
+          startedAt: new Date("2026-12-03T10:00:00Z"),
+          submittedAt: new Date("2026-12-03T10:15:00Z"),
+          score: 5,
+          testVersion: {
+            test: { title: "Institute Test" },
+            totalMarks: 5,
+            sections: [],
+          },
+          answers: [],
+        }),
+      },
+    };
+    const userTx: any = {
+      testAttempt: {
+        findFirst: jest.fn().mockResolvedValue({
+          id: "attempt-tenant",
+          assignment: { organizationId: "org-trusted" },
+        }),
+      },
+    };
+    const prisma: any = {
+      withUserContext: jest.fn(async (_userId: string, work: (db: any) => Promise<unknown>, organizationId?: string) =>
+        work(organizationId ? tenantTx : userTx)),
+    };
+    const service = new ResultsService(prisma);
+
+    const result = await service.result("attempt-tenant", "student-1");
+
+    expect(prisma.withUserContext).toHaveBeenNthCalledWith(1, "student-1", expect.any(Function));
+    expect(prisma.withUserContext).toHaveBeenNthCalledWith(2, "student-1", expect.any(Function), "org-trusted");
+    expect(userTx.testAttempt.findFirst).toHaveBeenCalledTimes(1);
+    expect(tenantTx.testAttempt.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ id: "attempt-tenant", userId: "student-1" }),
+    }));
+    expect(result.testTitle).toBe("Institute Test");
+  });
+
 });
