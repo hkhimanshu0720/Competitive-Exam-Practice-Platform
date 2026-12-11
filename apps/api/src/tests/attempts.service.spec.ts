@@ -65,4 +65,48 @@ describe("AttemptsService", () => {
       where: { id: "attempt-1", userId: "different-student" }
     }));
   });
+
+  it("rejects a client-selected organization that does not match the persisted assignment tenant", async () => {
+    const tx = {
+      testAttempt: {
+        findFirst: jest.fn().mockResolvedValue({
+          id: "attempt-1",
+          assignment: { organizationId: "org-trusted" },
+        }),
+      },
+    };
+    const prisma: any = {
+      withUserContext: jest.fn(async (_userId: string, work: (db: any) => Promise<unknown>) => work(tx)),
+    };
+    const service = new AttemptsService(prisma);
+
+    await expect(service.getAttempt("attempt-1", "student-1", "org-spoofed")).rejects.toBeInstanceOf(NotFoundException);
+
+    expect(prisma.withUserContext).toHaveBeenCalledTimes(1);
+    expect(tx.testAttempt.findFirst).toHaveBeenCalledWith({
+      where: { id: "attempt-1", userId: "student-1" },
+      select: { id: true, assignment: { select: { organizationId: true } } },
+    });
+  });
+
+  it("does not disclose an attempt when its persisted organization differs from the requested tenant", async () => {
+    const tx = {
+      testAttempt: {
+        findFirst: jest.fn().mockResolvedValue({
+          id: "attempt-2",
+          assignment: { organizationId: "org-a" },
+        }),
+      },
+    };
+    const prisma: any = {
+      withUserContext: jest.fn(async (_userId: string, work: (db: any) => Promise<unknown>) => work(tx)),
+    };
+    const service = new AttemptsService(prisma);
+
+    await expect(service.getAttempt("attempt-2", "student-1", "org-b")).rejects.toMatchObject({
+      status: 404,
+      message: "Attempt not found",
+    });
+    expect(prisma.withUserContext).toHaveBeenCalledTimes(1);
+  });
 });
