@@ -1,5 +1,6 @@
 import { UnauthorizedException } from "@nestjs/common";
 import { createHash } from "node:crypto";
+import * as argon2 from "argon2";
 import { AuthService } from "./auth.service";
 
 describe("AuthService refresh-token lifecycle", () => {
@@ -44,6 +45,52 @@ describe("AuthService refresh-token lifecycle", () => {
     })).rejects.toMatchObject({ status: 409 });
     expect(prisma.user.create).toHaveBeenCalled();
     expect(jwt.signAsync).not.toHaveBeenCalled();
+  });
+
+
+  describe("login account-enumeration resistance", () => {
+    afterEach(() => jest.restoreAllMocks());
+
+    it("performs Argon2 verification against a dummy hash when the email is unknown", async () => {
+      const verify = jest.spyOn(argon2, "verify").mockResolvedValue(false);
+      const prisma = { user: { findUnique: jest.fn().mockResolvedValue(null) } };
+      const jwt = { signAsync: jest.fn() };
+      const config = { getOrThrow: jest.fn().mockReturnValue("test-secret") };
+      const service = new AuthService(prisma as any, jwt as any, config as any);
+
+      await expect(service.login({ email: "missing@example.test", password: "wrong-password" })).rejects.toBeInstanceOf(UnauthorizedException);
+
+      expect(verify).toHaveBeenCalledTimes(1);
+      expect(verify).toHaveBeenCalledWith(expect.any(String), "wrong-password");
+      expect(jwt.signAsync).not.toHaveBeenCalled();
+    });
+
+    it("uses the stored password hash for an existing account and returns the same generic failure", async () => {
+      const verify = jest.spyOn(argon2, "verify").mockResolvedValue(false);
+      const prisma = {
+        user: {
+          findUnique: jest.fn().mockResolvedValue({
+            id: "user-1",
+            email: "student@example.test",
+            firstName: "Student",
+            lastName: null,
+            passwordHash: "stored-argon2-hash",
+            status: "ACTIVE",
+          }),
+        },
+      };
+      const jwt = { signAsync: jest.fn() };
+      const config = { getOrThrow: jest.fn().mockReturnValue("test-secret") };
+      const service = new AuthService(prisma as any, jwt as any, config as any);
+
+      await expect(service.login({ email: "student@example.test", password: "wrong-password" })).rejects.toMatchObject({
+        status: 401,
+        message: "Invalid email or password",
+      });
+
+      expect(verify).toHaveBeenCalledWith("stored-argon2-hash", "wrong-password");
+      expect(jwt.signAsync).not.toHaveBeenCalled();
+    });
   });
 
   it("creates a refresh session inside the authenticated user's database context", async () => {
