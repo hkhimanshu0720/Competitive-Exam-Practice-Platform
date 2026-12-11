@@ -5,6 +5,7 @@ describe("AuthController session cookies", () => {
   const makeResponse = () => ({
     cookie: jest.fn(),
     clearCookie: jest.fn(),
+    setHeader: jest.fn(),
   }) as unknown as Response & {
     cookie: jest.Mock;
     clearCookie: jest.Mock;
@@ -93,5 +94,23 @@ describe("AuthController session cookies", () => {
       sameSite: "lax",
       path: "/api/v1/auth",
     }));
+  });
+
+  it.each(["register", "login", "refresh", "logout"])("marks %s responses as non-cacheable", async (method) => {
+    const auth = {
+      register: jest.fn().mockResolvedValue({ user: { id: "u", email: "u@example.test" }, accessToken: "a", refreshToken: "r" }),
+      login: jest.fn().mockResolvedValue({ user: { id: "u", email: "u@example.test" }, accessToken: "a", refreshToken: "r" }),
+      refresh: jest.fn().mockResolvedValue({ accessToken: "a", refreshToken: "r" }),
+      logout: jest.fn().mockResolvedValue({ success: true }),
+    };
+    const controller = new AuthController(auth as any);
+    const response = makeResponse();
+    if (method === "register") await controller.register({} as any, response);
+    if (method === "login") await controller.login({} as any, undefined, undefined, response);
+    if (method === "refresh") await controller.refresh({ headers: { cookie: "pp_refresh=r" } } as any, response);
+    if (method === "logout") await controller.logout({ headers: { cookie: "pp_refresh=r" } } as any, response);
+
+    expect(response.setHeader).toHaveBeenCalledWith("Cache-Control", "no-store");
+    expect(response.setHeader).toHaveBeenCalledWith("Pragma", "no-cache");
   });
 });
