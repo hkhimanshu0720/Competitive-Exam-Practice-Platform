@@ -20,6 +20,15 @@ export class JwtAuthGuard implements CanActivate {
     if (!token) throw new UnauthorizedException("Authentication required");
     try {
       const payload = await this.jwt.verifyAsync(token, { secret: this.config.getOrThrow<string>("JWT_ACCESS_SECRET") });
+      if (
+        !payload ||
+        typeof payload.sub !== "string" ||
+        payload.sub.length === 0 ||
+        typeof payload.email !== "string" ||
+        payload.email.length === 0
+      ) {
+        throw new UnauthorizedException("Access session is invalid or expired");
+      }
       request.user = { id: payload.sub, email: payload.email };
       return true;
     } catch {
