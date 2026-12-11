@@ -1,4 +1,4 @@
-import { IsEmail, IsOptional, IsString, MaxLength, MinLength } from "class-validator";
+import { IsEmail, IsOptional, IsString, Matches, MaxLength, MinLength } from "class-validator";
 
 export class RegisterDto {
   @IsEmail()
@@ -13,6 +13,7 @@ export class RegisterDto {
   @IsString()
   @MinLength(1)
   @MaxLength(80)
+  @Matches(/\S/, { message: "firstName must contain a non-whitespace character" })
   firstName!: string;
 
   @IsOptional()

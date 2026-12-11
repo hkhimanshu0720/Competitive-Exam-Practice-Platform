@@ -16,7 +16,7 @@ export class JwtAuthGuard implements CanActivate {
       .map((part: string) => part.trim())
       .find((part: string) => part.startsWith("pp_access="))
       ?.slice("pp_access=".length);
-    const token = scheme === "Bearer" && bearerToken ? bearerToken : accessCookie ? decodeURIComponent(accessCookie) : undefined;
+    const token = scheme === "Bearer" && bearerToken ? bearerToken : accessCookie;
     if (!token) throw new UnauthorizedException("Authentication required");
     try {
       const payload = await this.jwt.verifyAsync(token, { secret: this.config.getOrThrow<string>("JWT_ACCESS_SECRET") });

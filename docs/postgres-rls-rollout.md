@@ -26,7 +26,14 @@ The API has a transaction-scoped helper, `PrismaService.withOrganizationContext(
 
 ## Tables not tenant-scoped by organization
 
-`User`, `AuthSession`, `Exam`, `Subject`, `Chapter`, and `Topic` are not organization-scoped. `AuthSession` is credential-owned data and needs a separate fail-closed bootstrap policy: a server-derived SHA-256 refresh-token hash must match an unrevoked, unexpired row through transaction-local `app.current_refresh_token_hash`. Do not grant broad session visibility when user or organization context is absent. The PostgreSQL integration suite exercises exact-token visibility, wrong/missing-token denial, and cross-session update/delete isolation with a test-only policy. This is not a production migration and is not enabled in production. Do not add organization-only policies to global identity/catalog data.
+`User`, `AuthSession`, `Exam`, `Subject`, `Chapter`, and `Topic` are not organization-scoped. `AuthSession` is credential-owned data and needs separate fail-closed policies for issuance and token lifecycle operations:
+
+- INSERT must require `userId = current_setting('app.current_user_id', true)`, with the setting populated from the authenticated server-side principal inside `withUserContext`.
+- SELECT must match the exact server-derived SHA-256 refresh-token hash in transaction-local `app.current_refresh_token_hash` (and the applicable expiry condition).
+- UPDATE must match the presented active token in its old-row predicate. Rotation may change the hash only to the server-generated `app.current_next_refresh_token_hash`; logout may revoke the matching session without changing its hash.
+- Grant only the required update columns (`refreshTokenHash`, `expiresAt`, `revokedAt`); do not grant table-wide UPDATE or DELETE to the runtime role.
+
+Do not grant broad session visibility when user or organization context is absent. The PostgreSQL integration suite exercises exact-token visibility, wrong/missing-token denial, user-bound issuance, token rotation/logout, and attempts to modify unrelated columns with a test-only policy and restricted grants. This is not a production migration and is not enabled in production. Do not add organization-only policies to global identity/catalog data.
 
 ## Identity bootstrap and user-owned attempt access
 

@@ -3,6 +3,7 @@ import { ConfigService } from "@nestjs/config";
 import { NestFactory } from "@nestjs/core";
 import type { NextFunction, Request, Response } from "express";
 import { AppModule } from "./app.module";
+import { isTrustedMutationOrigin } from "./security/request-origin";
 
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.create(AppModule);
@@ -19,10 +20,9 @@ async function bootstrap(): Promise<void> {
   // untrusted origins before controllers can process cookie-authenticated actions.
   const allowedOriginSet = new Set(allowedOrigins);
   app.use((request: Request, response: Response, next: NextFunction) => {
-    const isStateChanging = ["POST", "PUT", "PATCH", "DELETE"].includes(request.method.toUpperCase());
     const origin = request.headers.origin;
-    if (isStateChanging && origin && !allowedOriginSet.has(origin)) {
-      response.status(403).json({ statusCode: 403, message: "Untrusted request origin" });
+    if (!isTrustedMutationOrigin(request.method, origin, Boolean(request.headers.cookie), allowedOriginSet)) {
+      response.status(403).json({ statusCode: 403, message: "Untrusted or missing request origin" });
       return;
     }
     next();

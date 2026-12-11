@@ -52,13 +52,18 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
   withRefreshTokenContext<T>(
     tokenHash: string,
     work: (tx: Prisma.TransactionClient) => Promise<T>,
+    nextTokenHash?: string,
   ): Promise<T> {
     if (!tokenHash || !/^[a-f0-9]{64}$/.test(tokenHash)) {
       throw new Error("A valid refresh token hash is required");
     }
+    if (nextTokenHash !== undefined && !/^[a-f0-9]{64}$/.test(nextTokenHash)) {
+      throw new Error("A valid next refresh token hash is required");
+    }
 
     return this.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT set_config('app.current_refresh_token_hash', ${tokenHash}, true)`;
+      await tx.$executeRaw`SELECT set_config('app.current_next_refresh_token_hash', ${nextTokenHash ?? ""}, true)`;
       await tx.$executeRaw`SELECT set_config('app.current_user_id', '', true)`;
       await tx.$executeRaw`SELECT set_config('app.current_organization_id', '', true)`;
       return work(tx);
