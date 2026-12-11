@@ -39,4 +39,30 @@ describe("ResultsService.organizationOverview", () => {
       where: expect.objectContaining({ testVersion: { test: { organizationId: "empty-organization" } } }),
     }));
   });
+
+  it("excludes unscored attempts from averages while retaining them in the organization's attempt count", async () => {
+    const prisma = createPrisma(jest.fn().mockResolvedValue([
+      { score: 8, testVersion: { testId: "test-1", totalMarks: 10, test: { title: "Institute Mock" } } },
+      { score: 4, testVersion: { testId: "test-1", totalMarks: 10, test: { title: "Institute Mock" } } },
+      { score: null, testVersion: { testId: "test-2", totalMarks: 20, test: { title: "Pending Evaluation" } } },
+    ]));
+    const service = new ResultsService(prisma as any);
+
+    const result = await service.organizationOverview("organization-a");
+
+    expect(prisma.withOrganizationContext).toHaveBeenCalledWith("organization-a", expect.any(Function));
+    expect(prisma.tx.testAttempt.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: {
+        testVersion: { test: { organizationId: "organization-a" } },
+        status: { in: expect.any(Array) },
+      },
+    }));
+    expect(result).toEqual({
+      totalAttempts: 3,
+      evaluatedAttempts: 2,
+      averagePercentage: 60,
+      tests: [{ testTitle: "Institute Mock", attempts: 2, averagePercentage: 60 }],
+    });
+  });
+
 });
