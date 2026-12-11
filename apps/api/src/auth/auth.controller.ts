@@ -24,6 +24,7 @@ export class AuthController {
 
   @Post("register")
   async register(@Body() dto: RegisterDto, @Res({ passthrough: true }) response: Response) {
+    this.disableCaching(response);
     const session = await this.auth.register(dto);
     this.setSessionCookies(response, session.accessToken, session.refreshToken);
     return { user: session.user };
@@ -36,6 +37,7 @@ export class AuthController {
     @Ip() ipAddress: string | undefined,
     @Res({ passthrough: true }) response: Response,
   ) {
+    this.disableCaching(response);
     const session = await this.auth.login(dto, userAgent, ipAddress);
     this.setSessionCookies(response, session.accessToken, session.refreshToken);
     return { user: session.user };
@@ -43,6 +45,7 @@ export class AuthController {
 
   @Post("refresh")
   async refresh(@Req() request: Request, @Res({ passthrough: true }) response: Response) {
+    this.disableCaching(response);
     const refreshToken = readCookie(request, REFRESH_COOKIE);
     const session = await this.auth.refresh(refreshToken ?? "");
     this.setSessionCookies(response, session.accessToken, session.refreshToken);
@@ -51,10 +54,16 @@ export class AuthController {
 
   @Post("logout")
   async logout(@Req() request: Request, @Res({ passthrough: true }) response: Response) {
+    this.disableCaching(response);
     await this.auth.logout(readCookie(request, REFRESH_COOKIE) ?? "");
     response.clearCookie(ACCESS_COOKIE, { httpOnly: true, secure: isProduction, sameSite: "lax", path: "/api/v1" });
     response.clearCookie(REFRESH_COOKIE, { httpOnly: true, secure: isProduction, sameSite: "lax", path: "/api/v1/auth" });
     return { success: true };
+  }
+
+  private disableCaching(response: Response) {
+    response.setHeader("Cache-Control", "no-store");
+    response.setHeader("Pragma", "no-cache");
   }
 
   private setSessionCookies(response: Response, accessToken: string, refreshToken: string) {
