@@ -11,6 +11,10 @@ const hashToken = (token: string) => createHash("sha256").update(token).digest("
 
 @Injectable()
 export class AuthService {
+  // Generate a process-local dummy hash at startup so unknown and inactive accounts
+  // still pay the Argon2 verification cost without adding first-request latency.
+  private readonly dummyPasswordHash = argon2.hash(randomBytes(32).toString("hex"), { type: argon2.argon2id });
+
   constructor(private readonly prisma: PrismaService, private readonly jwt: JwtService, private readonly config: ConfigService) {}
 
   async register(dto: RegisterDto) {
@@ -36,7 +40,9 @@ export class AuthService {
 
   async login(dto: LoginDto, userAgent?: string, ipAddress?: string) {
     const user = await this.prisma.user.findUnique({ where: { email: dto.email.trim().toLowerCase() } });
-    if (!user || user.status !== "ACTIVE" || !(await argon2.verify(user.passwordHash, dto.password))) {
+    const passwordHash = user?.passwordHash ?? await this.dummyPasswordHash;
+    const passwordValid = await argon2.verify(passwordHash, dto.password);
+    if (!user || user.status !== "ACTIVE" || !passwordValid) {
       throw new UnauthorizedException("Invalid email or password");
     }
     return this.issueSession({ id: user.id, email: user.email, firstName: user.firstName, lastName: user.lastName }, userAgent, ipAddress);
