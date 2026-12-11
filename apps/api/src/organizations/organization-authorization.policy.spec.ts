@@ -9,7 +9,8 @@ import { ResultsController } from "../tests/results.controller";
 
 describe("organization authorization policy metadata", () => {
   const rolesFor = (controller: any, method: string): MembershipRole[] | undefined =>
-    Reflect.getMetadata(ORGANIZATION_ROLES_KEY, controller.prototype[method]);
+    Reflect.getMetadata(ORGANIZATION_ROLES_KEY, controller.prototype[method]) ??
+    Reflect.getMetadata(ORGANIZATION_ROLES_KEY, controller);
 
   it("limits invitation creation to institute administrators", () => {
     expect(rolesFor(InvitationsController, "create")).toEqual([MembershipRole.INSTITUTE_ADMIN]);
